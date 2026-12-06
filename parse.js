@@ -1,0 +1,140 @@
+// Read a Draftstars player list: either text copied from a contest's lineup page, or a CSV file.
+import { normTeam } from "./core.js";
+
+const SLOTS = ["PG", "SG", "SF", "PF", "C"];
+const STATUS_RE = /^(S|ES|O|OUT|Q|GTD|D|P|NS|INJ)$/;
+const GAME_RE = /^([A-Z]{2,4})\s*@\s*([A-Z]{2,4})$/;
+const POS_RE = /^(PG|SG|SF|PF|C|G|F)(\s*[\/(,]\s*(PG|SG|SF|PF|C|G|F)\)?)*$/;
+const SALARY_RE = /^\$\s?\d{1,3}(,\d{3})*$|^\$\d+$/;
+const OUT_CODES = ["O", "OUT", "INJ"];
+
+export function parsePositions(p) {
+  const out = [];
+  for (const part of String(p).toUpperCase().split(/[\/,;| ()]+/)) {
+    if (SLOTS.includes(part)) out.push(part);
+    else if (part === "G") out.push("PG", "SG");
+    else if (part === "F") out.push("SF", "PF");
+  }
+  return [...new Set(out)];
+}
+
+export function parseGame(g) {
+  const m = String(g || "").toUpperCase().match(/([A-Z]{2,4})\s*(@|VS\.?|V)\s*([A-Z]{2,4})/);
+  if (!m) return null;
+  return m[2] === "@" ? { away: normTeam(m[1]), home: normTeam(m[3]) } : { away: normTeam(m[3]), home: normTeam(m[1]) };
+}
+
+const num = (s) => { const v = parseFloat(String(s).replace(/[$,]/g, "")); return isFinite(v) ? v : NaN; };
+
+// Text copied from the Draftstars lineup page (Ctrl+A, Ctrl+C).
+export function parsePastedText(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const players = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!SALARY_RE.test(lines[i])) continue;
+    let k = i - 1, status = "";
+    if (k >= 0 && STATUS_RE.test(lines[k])) { status = lines[k]; k--; }
+    if (k < 0 || !GAME_RE.test(lines[k])) continue;          // header numbers like "SALARY CAP $100,000"
+    const game = parseGame(lines[k]); k--;
+    if (k < 0 || !POS_RE.test(lines[k])) continue;
+    const positions = parsePositions(lines[k]); k--;
+    if (k >= 0 && /^\d{1,3}$/.test(lines[k])) k--;           // small number Draftstars shows beside some names
+    if (k < 0) continue;
+    const name = lines[k];
+    // AVG / FORM follow the salary (sometimes with labels)
+    const after = [];
+    for (let j = i + 1; j < Math.min(i + 6, lines.length) && after.length < 2; j++) {
+      if (/^(AVG|FORM)$/i.test(lines[j])) continue;
+      if (/^[‒–-]$/.test(lines[j])) { after.push(NaN); continue; }
+      if (/^-?\d+(\.\d+)?$/.test(lines[j])) after.push(parseFloat(lines[j])); else break;
+    }
+    players.push({ name, positions, game, status: status.toUpperCase(), out: OUT_CODES.includes(status.toUpperCase()),
+                   salary: num(lines[i]), dsAvg: after[0], dsForm: after[1] });
+  }
+  const single = /(^|\n)\s*FLEX\s*(\n|$)/i.test(text) || /CAP\s*\n\s*0 of 1/i.test(text);
+  const title = (lines.find(l => /^NBA\s/i.test(l) && !GAME_RE.test(l)) || "").trim();
+  return { players: dedupe(players), hint: single ? "single" : null, title };
+}
+
+// CSV with a header row. Column names are matched loosely.
+const ALIASES = {
+  name: ["name", "player", "player name", "playername", "full name", "nickname"],
+  first: ["first name", "firstname", "first"], last: ["last name", "lastname", "surname", "last"],
+  position: ["position", "pos", "positions", "player position"],
+  salary: ["salary", "price", "cost", "player salary"],
+  team: ["team", "tm", "team abbr", "team code", "club"],
+  opponent: ["opponent", "opp", "vs", "against"],
+  game: ["game", "match", "fixture", "matchup", "game info", "event"],
+  status: ["status", "injury", "injury status", "playing status", "news", "lineup status"],
+  avg: ["avg", "average", "fppg", "avg points", "average points", "points per game"],
+  form: ["form", "recent form"],
+};
+
+function splitCSV(text) {
+  const rows = []; let row = [], cur = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === ",") { row.push(cur); cur = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cur); rows.push(row); row = []; cur = ""; }
+    else cur += c;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+
+export function parseCSV(text) {
+  const rows = splitCSV(text);
+  if (rows.length < 2) throw new Error("The CSV looks empty.");
+  const header = rows[0].map(h => h.trim().toLowerCase());
+  const col = {};
+  for (const [key, names] of Object.entries(ALIASES)) {
+    const idx = header.findIndex(h => names.includes(h));
+    if (idx >= 0) col[key] = idx;
+  }
+  if (col.name == null && col.first != null && col.last != null) col.name = -1;
+  const missing = ["name", "position", "salary"].filter(k => col[k] == null);
+  if (missing.length) throw new Error(`Couldn't find column(s): ${missing.join(", ")}. Columns in the file: ${rows[0].join(", ")}`);
+  if (col.game == null && !(col.team != null && col.opponent != null))
+    throw new Error(`Need a 'game' column (like MEM @ POR), or 'team' and 'opponent'. Columns in the file: ${rows[0].join(", ")}`);
+  const players = [];
+  for (const r of rows.slice(1)) {
+    const g = (k) => col[k] != null && col[k] >= 0 ? (r[col[k]] || "").trim() : "";
+    const name = col.name === -1 ? `${g("first")} ${g("last")}`.trim() : g("name");
+    if (!name) continue;
+    const team = g("team") ? normTeam(g("team")) : "";
+    let game = parseGame(g("game"));
+    if (!game && team && g("opponent")) {
+      const opp = g("opponent").replace(/^@\s*/, "");
+      game = /^@/.test(g("opponent")) ? { away: team, home: normTeam(opp) } : { away: normTeam(opp), home: team };
+    }
+    if (!game) continue;
+    const status = g("status").toUpperCase();
+    players.push({ name, positions: parsePositions(g("position")), game, team: team || undefined, status,
+                   out: OUT_CODES.includes(status) || /^OUT/.test(status), salary: num(g("salary")),
+                   dsAvg: num(g("avg")), dsForm: num(g("form")) });
+  }
+  return { players: dedupe(players), hint: null, title: "" };
+}
+
+function dedupe(players) {
+  const seen = new Set();
+  return players.filter(p => { const k = p.name + "|" + p.salary; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+// Decide contest type and fix captain-tab salaries for single-game contests.
+export function prepareSlate(parsed, typeChoice = "auto") {
+  const games = [...new Set(parsed.players.map(p => p.game.away + "@" + p.game.home))];
+  let type = typeChoice;
+  if (type === "auto") type = parsed.hint === "single" || games.length === 1 ? "single" : "classic";
+  let captainTab = false;
+  if (type === "single") {
+    // Draftstars shows Captain salaries (1.5x) by default. Base salaries are multiples of 10,
+    // so if every salary is a multiple of 15 we're almost certainly looking at the Captain tab.
+    const sal = parsed.players.map(p => p.salary).filter(isFinite);
+    captainTab = sal.length > 5 && sal.every(s => Math.round(s) % 15 === 0) && sal.some(s => Math.round(s) % 30 !== 0);
+    if (captainTab) parsed.players.forEach(p => { p.salary = Math.round(p.salary / 1.5); });
+  }
+  return { ...parsed, type, games, captainTab, key: type + ":" + games.sort().join(",") };
+}

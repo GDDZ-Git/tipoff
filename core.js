@@ -1,0 +1,326 @@
+// Core data + projection model. Pure JavaScript, runs in the browser (and in Node for testing).
+// Every feature for a game uses only games played BEFORE it.
+
+export const SCORING = { points: 1, assists: 1.5, rebounds: 1.25, turnovers: -0.5, steals: 2, blocks: 2, threes: 0.5 };
+export const DD_BONUS = 1.5, TD_BONUS = 1.5;
+
+export const DATA_URL = (season) =>
+  `https://raw.githubusercontent.com/sportsdataverse/hoopR-nba-data/main/nba/player_box/parquet/player_box_${season}.parquet`;
+
+export const COLUMNS = ["game_id", "season", "season_type", "game_date", "athlete_id", "athlete_display_name",
+  "team_abbreviation", "opponent_team_abbreviation", "home_away", "athlete_position_abbreviation", "starter",
+  "did_not_play", "reason", "minutes", "points", "rebounds", "assists", "steals", "blocks", "turnovers",
+  "three_point_field_goals_made", "team_score", "opponent_team_score"];
+
+export function fantasyPoints(r) {
+  const s = { points: r.points, assists: r.assists, rebounds: r.rebounds, turnovers: r.turnovers,
+              steals: r.steals, blocks: r.blocks, threes: r.three_point_field_goals_made };
+  let f = 0;
+  for (const k in SCORING) f += (Number(s[k]) || 0) * SCORING[k];
+  const tens = ["points", "rebounds", "assists", "steals", "blocks"].filter(k => (Number(r[k]) || 0) >= 10).length;
+  if (tens >= 2) f += DD_BONUS;
+  if (tens >= 3) f += TD_BONUS;
+  return f;
+}
+
+const dayNum = (d) => Math.floor(Date.parse(d + "T00:00:00Z") / 86400000);
+
+// Convert raw parquet objects into slim rows.
+export function cleanRows(raw) {
+  const rows = [];
+  for (const r of raw) {
+    if (![2, 3, 5].includes(Number(r.season_type))) continue;
+    const dnp = !!r.did_not_play;
+    const min = Number(r.minutes) || 0;
+    const played = !dnp && min > 0;
+    const date = typeof r.game_date === "string" ? r.game_date.slice(0, 10) : new Date(r.game_date).toISOString().slice(0, 10);
+    rows.push({
+      gid: Number(r.game_id), season: Number(r.season), date, day: dayNum(date),
+      pid: Number(r.athlete_id), name: r.athlete_display_name, team: r.team_abbreviation,
+      opp: r.opponent_team_abbreviation, home: r.home_away === "home" ? 1 : 0,
+      pos: (r.athlete_position_abbreviation || "F").slice(0, 1), starter: r.starter ? 1 : 0,
+      dnp, injured: dnp && !/COACH/i.test(r.reason || ""), min, played,
+      fpts: played ? fantasyPoints(r) : 0,
+      teamPts: Number(r.team_score) || 0, oppPts: Number(r.opponent_team_score) || 0,
+    });
+  }
+  rows.sort((a, b) => a.day - b.day || a.gid - b.gid);
+  return rows;
+}
+
+// ---------- exponentially weighted average (same as pandas ewm(halflife, adjust=True)) ----------
+class EWM {
+  constructor(halflife) { this.d = Math.pow(0.5, 1 / halflife); this.s = 0; this.w = 0; }
+  add(x) { this.s = this.s * this.d + x; this.w = this.w * this.d + 1; }
+  get v() { return this.w ? this.s / this.w : NaN; }
+}
+
+class PlayerState {
+  constructor() {
+    this.fpts = new EWM(5); this.mins = new EWM(4); this.fpm = new EWM(10); this.start = new EWM(5);
+    this.last5 = []; this.season = null; this.seasonSum = 0; this.seasonN = 0; this.n = 0; this.lastDay = null;
+    this.team = null; this.pos = "F"; this.name = "";
+  }
+  snapshot(season, day) {
+    const sameSeason = this.season === season;
+    return {
+      n: this.n, ewmF: this.fpts.v, ewmMin: this.mins.v, ewmFpm: this.fpm.v, startRate: this.start.v,
+      avg5: this.last5.length ? this.last5.reduce((a, b) => a + b, 0) / this.last5.length : NaN,
+      seasonAvg: sameSeason && this.seasonN ? this.seasonSum / this.seasonN : NaN,
+      seasonN: sameSeason ? this.seasonN : 0,
+      daysOff: this.lastDay == null ? 30 : Math.min(60, day - this.lastDay),
+      last5: [...this.last5],
+    };
+  }
+  update(r) {
+    this.fpts.add(r.fpts); this.mins.add(r.min); this.fpm.add(r.fpts / Math.max(r.min, 1)); this.start.add(r.starter);
+    this.last5.push(r.fpts); if (this.last5.length > 5) this.last5.shift();
+    if (this.season !== r.season) { this.season = r.season; this.seasonSum = 0; this.seasonN = 0; }
+    this.seasonSum += r.fpts; this.seasonN += 1; this.n += 1; this.lastDay = r.day;
+  }
+}
+
+// Rolling team context: fantasy points allowed to each position group, scoring environment, rest.
+class TeamState {
+  constructor() { this.allowed = { G: [], F: [], C: [] }; this.total = []; this.lastDay = null; }
+  snapshot(day) {
+    const m = (a) => a.length >= 3 ? a.reduce((x, y) => x + y, 0) / a.length : NaN;
+    return { allowG: m(this.allowed.G), allowF: m(this.allowed.F), allowC: m(this.allowed.C), total: m(this.total),
+             rest: this.lastDay == null ? 3 : Math.min(5, day - this.lastDay) };
+  }
+  update(day, allowed, total) {
+    for (const k of ["G", "F", "C"]) { this.allowed[k].push(allowed[k]); if (this.allowed[k].length > 15) this.allowed[k].shift(); }
+    this.total.push(total); if (this.total.length > 15) this.total.shift();
+    this.lastDay = day;
+  }
+}
+
+// League-wide averages by season (for turning team numbers into "easier/harder than average")
+function leagueAverages(rows) {
+  const acc = {};
+  const games = new Map();
+  for (const r of rows) {
+    if (!r.played) continue;
+    const k = r.gid + "|" + r.opp;                    // fpts allowed BY r.opp
+    if (!games.has(k)) games.set(k, { season: r.season, G: 0, F: 0, C: 0, total: r.teamPts + r.oppPts });
+    games.get(k)[r.pos] += r.fpts;
+  }
+  for (const g of games.values()) {
+    const a = acc[g.season] || (acc[g.season] = { G: 0, F: 0, C: 0, total: 0, n: 0 });
+    a.G += g.G; a.F += g.F; a.C += g.C; a.total += g.total; a.n += 1;
+  }
+  for (const s in acc) { const a = acc[s]; for (const k of ["G", "F", "C", "total"]) a[k] /= a.n; }
+  return { bySeason: acc, games };
+}
+
+// Walk through history once. Produces feature rows for every past player-game and the final states.
+export function buildHistory(rows) {
+  const players = new Map(), teams = new Map();
+  const { bySeason: league, games: allowedGames } = leagueAverages(rows);
+  const prevSeason = new Map();                       // pid|season -> average of previous season
+  { const agg = new Map();
+    for (const r of rows) if (r.played) { const k = r.pid + "|" + r.season; const a = agg.get(k) || [0, 0]; a[0] += r.fpts; a[1]++; agg.set(k, a); }
+    for (const [k, [s, n]] of agg) { const [pid, season] = k.split("|"); prevSeason.set(pid + "|" + (Number(season) + 1), s / n); }
+  }
+  const ps = (pid) => players.get(pid) || (players.set(pid, new PlayerState()), players.get(pid));
+  const ts = (t) => teams.get(t) || (teams.set(t, new TeamState()), teams.get(t));
+
+  const feats = [];
+  let i = 0;
+  while (i < rows.length) {                           // process one day at a time
+    const day = rows[i].day; let j = i;
+    while (j < rows.length && rows[j].day === day) j++;
+    const todays = rows.slice(i, j);
+    // team snapshots before today's games
+    const teamSnap = new Map();
+    for (const r of todays) for (const t of [r.team, r.opp]) if (!teamSnap.has(t)) teamSnap.set(t, ts(t).snapshot(day));
+    // player snapshots before today's games
+    const snaps = todays.map(r => ps(r.pid).snapshot(r.season, day));
+    // minutes missing from each team tonight (teammates ruled out who had been playing)
+    const missing = new Map();
+    todays.forEach((r, k) => {
+      const s = snaps[k];
+      if (r.dnp && s.daysOff <= 21 && s.ewmMin >= 12) missing.set(r.gid + "|" + r.team, (missing.get(r.gid + "|" + r.team) || 0) + s.ewmMin);
+    });
+    todays.forEach((r, k) => {
+      feats.push(makeFeatureRow({
+        snap: snaps[k], team: teamSnap.get(r.team), opp: teamSnap.get(r.opp), league: league[r.season] || league[r.season - 1],
+        prevAvg: prevSeason.get(r.pid + "|" + r.season), pos: r.pos, home: r.home,
+        starter: r.starter, missing: missing.get(r.gid + "|" + r.team) || 0,
+      }, { ...r, histN: snaps[k].n }));
+    });
+    // update states with today's results
+    for (const r of todays) { if (r.played) ps(r.pid).update(r); const p = ps(r.pid); p.team = r.team; p.pos = r.pos; p.name = r.name; }
+    const tg = new Map();
+    for (const r of todays) if (!tg.has(r.gid + "|" + r.team)) tg.set(r.gid + "|" + r.team, r);
+    for (const [k, r] of tg) {
+      const a = allowedGames.get(k) || { G: 0, F: 0, C: 0 };
+      ts(r.team).update(day, a, r.teamPts + r.oppPts);
+    }
+    i = j;
+  }
+  return { feats, players, teams, league, prevSeason };
+}
+
+// One feature row. `out` holds the target/labels for history rows.
+export function makeFeatureRow(ctx, out = {}) {
+  const s = ctx.snap, L = ctx.league || { G: 75, F: 75, C: 45, total: 225 };
+  const ewmF = isFinite(s.ewmF) ? s.ewmF : (ctx.prevAvg ?? 8);
+  const seasonAvg = isFinite(s.seasonAvg) ? s.seasonAvg : (ctx.prevAvg ?? ewmF);
+  const prevAvg = ctx.prevAvg ?? seasonAvg;
+  const avg5 = isFinite(s.avg5) ? s.avg5 : ewmF;
+  const ewmMin = isFinite(s.ewmMin) ? s.ewmMin : 15;
+  const fpm = isFinite(s.ewmFpm) ? s.ewmFpm : ewmF / Math.max(ewmMin, 1);
+  const startRate = isFinite(s.startRate) ? s.startRate : 0.3;
+  const pos = ctx.pos in L ? ctx.pos : "F";
+  const oppAllow = ctx.opp && isFinite(ctx.opp["allow" + pos]) ? ctx.opp["allow" + pos] / L[pos] : 1;
+  const pace = ctx.team && ctx.opp && isFinite(ctx.team.total) && isFinite(ctx.opp.total)
+    ? (ctx.team.total + ctx.opp.total) / 2 / L.total : 1;
+  const home = ctx.home == null ? 0.5 : ctx.home;
+  const b2b = ctx.team && ctx.team.rest <= 1 ? 1 : 0;
+  const starter = ctx.starter == null ? startRate : ctx.starter;
+  const seasonW = Math.min(s.seasonN, 20) / 20;      // how much to trust this season vs last
+  const x = [
+    ewmF, avg5, seasonAvg, prevAvg, seasonW * seasonAvg + (1 - seasonW) * prevAvg,
+    ewmMin, fpm * ewmMin,
+    (oppAllow - 1) * ewmF,                            // matchup vs this position
+    (pace - 1) * ewmF,                                // fast/slow game
+    (home - 0.5) * ewmF, home - 0.5,                  // home advantage
+    b2b * ewmF, b2b,                                  // second night of back-to-back
+    ctx.missing * fpm, ctx.missing / 48,              // teammates out -> more minutes/usage
+    (starter - startRate) * fpm * 10, starter,        // promoted to / dropped from starting lineup
+    s.daysOff > 10 ? ewmF : 0,                        // returning from a long absence
+    s.n < 5 ? 1 : 0, Math.min(s.n, 82) / 82,
+  ];
+  return { x, ...out, oppAllow, pace, home, b2b, missing: ctx.missing, starter, ewmMin, seasonAvg };
+}
+export const ADJUSTMENTS = { matchup: [7], pace: [8], home: [9, 10], rest: [11, 12], injuries: [13, 14], role: [15] };
+export const FEATURE_NAMES = ["recent form", "last 5 avg", "season avg", "last season avg", "blended avg",
+  "minutes", "points per min x mins", "matchup", "game pace", "home x form", "home", "back-to-back x form",
+  "back-to-back", "teammates out x rate", "teammates out", "lineup change", "starter", "returning", "new player", "experience"];
+
+// ---------- ridge regression (closed form) ----------
+export function fitRidge(X, y, lambda = 1.0) {
+  const n = X.length, p = X[0].length;
+  const mu = new Array(p).fill(0), sd = new Array(p).fill(0);
+  for (const r of X) for (let k = 0; k < p; k++) mu[k] += r[k] / n;
+  for (const r of X) for (let k = 0; k < p; k++) sd[k] += (r[k] - mu[k]) ** 2 / n;
+  for (let k = 0; k < p; k++) sd[k] = Math.sqrt(sd[k]) || 1;
+  const ymu = y.reduce((a, b) => a + b, 0) / n;
+  const A = Array.from({ length: p }, () => new Array(p).fill(0)), b = new Array(p).fill(0);
+  const z = new Array(p);
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < p; k++) z[k] = (X[i][k] - mu[k]) / sd[k];
+    const yi = y[i] - ymu;
+    for (let a = 0; a < p; a++) { b[a] += z[a] * yi; const za = z[a]; const Aa = A[a]; for (let c = a; c < p; c++) Aa[c] += za * z[c]; }
+  }
+  for (let a = 0; a < p; a++) { for (let c = 0; c < a; c++) A[a][c] = A[c][a]; A[a][a] += lambda * n * 1e-3; }
+  const w = solve(A, b);
+  const model = { mu, sd, w, ymu, predict(x) { let s = ymu; for (let k = 0; k < p; k++) s += w[k] * (x[k] - mu[k]) / sd[k]; return Math.max(0, s); } };
+  // Each adjustment feature is 0 for a "neutral" game, so its effect is its weight x its value.
+  model.explain = (x) => {
+    const parts = {};
+    let raw = ymu; for (let k = 0; k < p; k++) raw += w[k] * (x[k] - mu[k]) / sd[k];
+    let adj = 0;
+    for (const [name, idx] of Object.entries(ADJUSTMENTS)) {
+      parts[name] = idx.reduce((a, k) => a + w[k] * x[k] / sd[k], 0); adj += parts[name];
+    }
+    return { base: raw - adj, parts, total: Math.max(0, raw) };
+  };
+  return model;
+}
+function solve(A, b) {                                // Gaussian elimination with partial pivoting
+  const n = b.length, M = A.map((r, i) => [...r, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let piv = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+    [M[c], M[piv]] = [M[piv], M[c]];
+    for (let r = c + 1; r < n; r++) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+  }
+  const x = new Array(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) { let s = M[r][n]; for (let k = r + 1; k < n; k++) s -= M[r][k] * x[k]; x[r] = s / M[r][r]; }
+  return x;
+}
+
+export function trainModel(feats, fromDay = -Infinity, toDay = Infinity) {
+  const X = [], y = [];
+  for (const f of feats) if (f.played && f.day >= fromDay && f.day < toDay && f.histN >= 1) { X.push(f.x); y.push(f.fpts); }
+  return fitRidge(X, y, 1.0);
+}
+
+// ---------- name matching ----------
+export function normName(s) {
+  return String(s).normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/-/g, " ").replace(/[^a-z ]/g, "").replace(/\b(jr|sr|ii|iii|iv|v)\b/g, "").split(/\s+/).filter(Boolean).join(" ");
+}
+export const TEAM_ALIASES = { GSW: "GS", NYK: "NY", SAS: "SA", NOP: "NO", NOR: "NO", UTA: "UTAH", WAS: "WSH",
+  PHO: "PHX", BRK: "BKN", CHO: "CHA" };
+export const normTeam = (t) => { t = String(t || "").trim().toUpperCase(); return TEAM_ALIASES[t] || t; };
+
+// Project tonight's slate. slate players: {name, positions, salary, status, game:{away, home}, team?, dsAvg?, dsForm?}
+export function projectSlate(slatePlayers, hist, model, todayStr) {
+  const day = dayNum(todayStr);
+  const byName = new Map();
+  for (const [pid, p] of hist.players) {
+    const k = normName(p.name);
+    if (!byName.has(k)) byName.set(k, []);
+    byName.get(k).push(pid);
+  }
+  const seasonNow = Math.max(...[...hist.players.values()].map(p => p.season || 0));
+  // find each slate player in history
+  const matched = slatePlayers.map(sp => {
+    const ids = byName.get(normName(sp.name)) || [];
+    const gameTeams = [sp.game.away, sp.game.home];
+    let pid = ids.find(id => gameTeams.includes(hist.players.get(id).team)) ?? ids[0];
+    const p = pid != null ? hist.players.get(pid) : null;
+    let team = sp.team || (p && gameTeams.includes(p.team) ? p.team : null);
+    const opp = team ? (team === sp.game.home ? sp.game.away : sp.game.home) : null;
+    return { sp, pid, p, team, opp };
+  });
+  // how each team defends each position tonight (1 = gives up the most)
+  const ranks = {};
+  for (const pos of ["G", "F", "C"]) {
+    const vals = [...hist.teams.entries()].filter(([, ts]) => ts.lastDay != null && day - ts.lastDay <= 30 && ts.total.length >= 10)
+      .map(([t, ts]) => [t, ts.snapshot(day)["allow" + pos]]).filter(([, v]) => isFinite(v));
+    vals.sort((a, b) => b[1] - a[1]);
+    ranks[pos] = { n: vals.length, of: Object.fromEntries(vals.map(([t], i) => [t, i + 1])) };
+  }
+  // teammates ruled out tonight
+  const missing = new Map(), lineupsKnown = new Set(), outNames = new Map();
+  for (const m of matched) {
+    if (!m.p || !m.team) continue;
+    if (/^(S|ES)$/.test(m.sp.status)) lineupsKnown.add(m.team);
+    if (m.sp.out) {
+      const s = m.p.snapshot(seasonNow, day);
+      if (s.daysOff <= 21 && s.ewmMin >= 12) {
+        missing.set(m.team, (missing.get(m.team) || 0) + s.ewmMin);
+        if (!outNames.has(m.team)) outNames.set(m.team, []);
+        outNames.get(m.team).push({ name: m.sp.name, mins: s.ewmMin });
+      }
+    }
+  }
+  return matched.map(({ sp, pid, p, team, opp }) => {
+    let proj, f = null, note = "", info = null;
+    if (p && p.n >= 1) {
+      const snap = p.snapshot(seasonNow, day);
+      const starter = /^(S|ES)$/.test(sp.status) ? 1 : (team && lineupsKnown.has(team) ? 0 : null);
+      f = makeFeatureRow({
+        snap, team: team ? hist.teams.get(team)?.snapshot(day) : null, opp: opp ? hist.teams.get(opp)?.snapshot(day) : null,
+        league: hist.league[seasonNow], prevAvg: hist.prevSeason.get(pid + "|" + seasonNow),
+        pos: p.pos, home: team ? (team === sp.game.home ? 1 : 0) : null, starter,
+        missing: team ? (missing.get(team) || 0) : 0,
+      });
+      proj = model.predict(f.x);
+      const pos = p.pos in ranks ? p.pos : "F";
+      info = { snap, pos, prevAvg: hist.prevSeason.get(pid + "|" + seasonNow),
+               oppRank: opp ? ranks[pos].of[opp] : null, rankN: ranks[pos].n,
+               teamOut: team ? (outNames.get(team) || []) : [], explain: model.explain(f.x),
+               starterSource: /^S$/.test(sp.status) ? "confirmed" : /^ES$/.test(sp.status) ? "expected" : (team && lineupsKnown.has(team) ? "bench" : "unknown") };
+      if (!team) note = "team not matched";
+    } else {
+      proj = isFinite(sp.dsForm) && isFinite(sp.dsAvg) ? 0.5 * sp.dsAvg + 0.5 * sp.dsForm : (sp.dsAvg || 0);
+      note = "no NBA history found - using Draftstars average";
+    }
+    if (sp.out) proj = 0;
+    return { ...sp, pid, team: team || "", opp: opp || "", proj, f, note, info };
+  });
+}

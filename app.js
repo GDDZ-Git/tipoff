@@ -1,0 +1,275 @@
+import { parquetReadObjects } from "../vendor/hyparquet/index.js";
+import { decompress as zstd } from "../vendor/fzstd.mjs";
+import highsLoader from "../vendor/highs.mjs";
+import { COLUMNS, DATA_URL, cleanRows, buildHistory, trainModel, projectSlate } from "./core.js";
+import { parsePastedText, parseCSV, prepareSlate } from "./parse.js";
+import { bestLineups, RULES } from "./optimize.js";
+import { valueRanks, shortReason, rundown, factors } from "./explain.js";
+
+const $ = (s) => document.querySelector(s);
+const STORE = "tipoff.contests.v1";
+const S = { hist: null, model: null, highs: null, latest: null, contests: [], current: null };
+const money = (v) => "$" + Math.round(v).toLocaleString("en-AU");
+const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const nyDate = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+
+function setStatus(text, kind = "busy") { const el = $("#status"); el.textContent = text; el.dataset.kind = kind; }
+
+// ---------- saving contests between visits (this browser only) ----------
+function save() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify(S.contests.map(c => ({
+      id: c.id, label: c.label, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff,
+      locked: c.locked, excluded: c.excluded, count: c.count, created: c.created }))));
+  } catch { /* storage unavailable: the dashboard still works for this visit */ }
+}
+function restore() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE) || "[]");
+    const fresh = saved.filter(c => Date.now() - c.created < 36 * 3600 * 1000);   // contests expire after a day and a half
+    for (const c of fresh) { try { S.contests.push(makeContest(c)); } catch (e) { console.warn("Couldn't restore", c.label, e); } }
+  } catch { /* ignore */ }
+}
+
+// ---------- loading ----------
+async function loadSeason(season) {
+  const res = await fetch(DATA_URL(season), { cache: "no-cache" });
+  if (!res.ok) return [];
+  return parquetReadObjects({ file: await res.arrayBuffer(), columns: COLUMNS, compressors: { ZSTD: (b) => zstd(b) } });
+}
+
+async function init() {
+  render();
+  try {
+    setStatus("Loading NBA stats…");
+    const now = new Date(), y = now.getUTCFullYear(), cur = now.getUTCMonth() >= 8 ? y + 1 : y;
+    const highsP = highsLoader({ locateFile: (f) => new URL("../vendor/" + f, import.meta.url).href });
+    const parts = await Promise.all([cur - 2, cur - 1, cur].map(loadSeason));
+    setStatus("Training the model…");
+    await new Promise(r => setTimeout(r, 20));
+    const rows = cleanRows(parts.flat());
+    if (!rows.length) throw new Error("no stats downloaded");
+    S.hist = buildHistory(rows);
+    S.model = trainModel(S.hist.feats);
+    S.latest = rows[rows.length - 1].date;
+    S.highs = await highsP;
+    const age = (Date.parse(nyDate()) - Date.parse(S.latest)) / 86400000;
+    setStatus(`Stats include games up to ${S.latest}` + (age > 2 ? ". They look out of date." : ""), age > 2 ? "warn" : "ok");
+    $("#open-add").disabled = false;
+    restore();
+    S.current = S.contests[0]?.id ?? null;
+    render();
+  } catch (e) {
+    console.error(e);
+    setStatus("Couldn't load the NBA stats. Check your connection and reload. (" + e.message + ")", "error");
+  }
+}
+
+// ---------- contests ----------
+function parseInput(input) {
+  if (input.mode === "csv") return parseCSV(input.text);
+  const parsed = parsePastedText(input.text);
+  if (!parsed.players.length) throw new Error("Couldn't find any players. Copy the whole Draftstars lineup page (Ctrl+A, Ctrl+C) and paste again.");
+  return parsed;
+}
+
+function makeContest(cfg) {
+  const slate = prepareSlate(parseInput(cfg.input), cfg.typeChoice);
+  const c = { id: cfg.id || String(Date.now()), created: cfg.created || Date.now(), input: cfg.input, typeChoice: cfg.typeChoice,
+              minDiff: cfg.minDiff, locked: cfg.locked || [], excluded: cfg.excluded || [], count: cfg.count || 3,
+              ...slate };
+  c.label = cfg.label || prettyTitle(slate);
+  solve(c);
+  return c;
+}
+
+function prettyTitle(slate) {
+  if (slate.title) return slate.title.replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase()).replace(/^Nba/, "NBA").replace(/ V /g, " v ");
+  return (slate.type === "single" ? "Single game: " : "Full night: ") + slate.games.join(", ").replace(/@/g, " @ ");
+}
+
+function solve(c) {
+  c.proj = projectSlate(c.players, S.hist, S.model, nyDate());
+  c.lineups = bestLineups(S.highs, c.proj, c.type, { n: c.count, minDiff: c.minDiff, locked: c.locked, excluded: c.excluded });
+  c.ranks = valueRanks(c);
+}
+
+async function build() {
+  $("#error").textContent = "";
+  try {
+    const mode = document.querySelector("input[name=mode]:checked").value;
+    let text;
+    if (mode === "paste") { text = $("#paste").value; if (!text.trim()) throw new Error("Paste the player list first."); }
+    else { const file = $("#csv").files[0]; if (!file) throw new Error("Choose the Player CSV first."); text = await file.text(); }
+    const cfg = { input: { mode, text }, typeChoice: $("#ctype").value, minDiff: Number($("#mindiff").value), label: $("#cname").value.trim() };
+    const probe = prepareSlate(parseInput(cfg.input), cfg.typeChoice);
+    const existing = S.contests.find(c => c.key === probe.key);      // same games + contest type: update it instead of duplicating
+    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, count: existing.count, label: cfg.label || existing.label });
+    const c = makeContest(cfg);
+    S.contests = existing ? S.contests.map(x => x.id === c.id ? c : x) : [c, ...S.contests];
+    S.current = c.id;
+    save(); render();
+    $("#add").close();
+    $("#paste").value = ""; $("#cname").value = ""; $("#csv").value = "";
+  } catch (e) { console.error(e); $("#error").textContent = e.message; }
+}
+
+// ---------- rendering ----------
+function render() { renderSidebar(); renderMain(); }
+
+function renderSidebar() {
+  $("#contests").innerHTML = S.contests.map(c => `
+    <button class="ctab" data-act="select" data-id="${c.id}" aria-current="${c.id === S.current}">
+      <b>${esc(c.label)}</b>
+      <span>${c.type === "single" ? "Single game" : `${c.games.length} games`} · best ${c.lineups[0] ? f1(c.lineups[0].proj) : "–"} pts</span>
+    </button>`).join("");
+}
+
+function renderMain() {
+  const m = $("#main");
+  const c = S.contests.find(x => x.id === S.current);
+  if (!c) {
+    m.innerHTML = `<div class="empty"><h2>Paste a contest, get three lineups.</h2>
+      <p>Copy any NBA contest's lineup page from Draftstars. Tip-Off projects every player and picks the 3 best lineups under the cap.
+         Click any player to see why he's in.</p>
+      <button class="add" data-act="add" ${S.highs ? "" : "disabled"}>+ Add a contest</button></div>`;
+    return;
+  }
+  const rules = RULES[c.type];
+  const inCount = new Map();
+  c.lineups.forEach(L => L.names.forEach(n => inCount.set(n, (inCount.get(n) || 0) + 1)));
+  m.innerHTML = `
+    <div class="chead">
+      <div><h1>${esc(c.label)}</h1>
+        <p>${esc(rules.label)} · ${c.games.map(g => g.replace("@", " @ ")).join(", ")} · ${c.players.length} players${c.captainTab ? " · captain-tab prices converted" : ""}</p></div>
+      <div class="tools">
+        <button class="btn" data-act="copy">Copy lineups</button>
+        <button class="btn" data-act="add">Update player list</button>
+        <button class="btn quiet" data-act="remove">Remove</button>
+      </div>
+    </div>
+    <div class="lineups">${c.lineups.length ? c.lineups.map((L, k) => lineupCard(c, L, k)).join("") :
+      `<p>No valid lineup. Check the contest type, and that enough players aren't locked out.</p>`}</div>
+    <div class="more">
+      <button class="btn primary" data-act="more">Give me 3 more</button>
+      <span>Each new lineup differs from all earlier ones by at least ${c.minDiff} player${c.minDiff > 1 ? "s" : ""}.</span>
+    </div>
+    <details class="all">
+      <summary>Every player's projection</summary>
+      <p>Tick Lock to force a player into every lineup, or Leave out to drop him, then rebuild.</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Lock</th><th>Leave out</th><th>Player</th><th>Team</th><th>Status</th><th class="n">Salary</th><th class="n">Proj.</th><th class="n">Pts per $1k</th><th class="n">In lineups</th></tr></thead>
+        <tbody>${[...c.proj].sort((a, b) => b.proj - a.proj).map(p => `
+          <tr class="${p.out ? "out" : ""}">
+            <td><input type="checkbox" data-act="lock" data-name="${esc(p.name)}" ${c.locked.includes(p.name) ? "checked" : ""} ${p.out ? "disabled" : ""} aria-label="Lock ${esc(p.name)}"></td>
+            <td><input type="checkbox" data-act="excl" data-name="${esc(p.name)}" ${c.excluded.includes(p.name) ? "checked" : ""} ${p.out ? "disabled" : ""} aria-label="Leave out ${esc(p.name)}"></td>
+            <td><button class="link" data-act="player" data-name="${esc(p.name)}">${esc(p.name)}</button> <small>${esc(p.positions.join("/"))}</small></td>
+            <td>${esc(p.team)}${p.opp ? " v " + esc(p.opp) : ""}</td><td>${esc(p.status)}</td>
+            <td class="n">${money(p.salary)}</td><td class="n">${p.out ? "Out" : f1(p.proj)}</td>
+            <td class="n">${p.out ? "" : f1(p.proj / p.salary * 1000)}</td><td class="n">${inCount.get(p.name) || ""}</td>
+          </tr>`).join("")}</tbody></table></div>
+      <button class="btn primary" data-act="rebuild" style="margin-top:10px">Rebuild lineups</button>
+    </details>`;
+}
+
+function lineupCard(c, L, k) {
+  const cap = RULES[c.type].cap;
+  return `<article class="lineup">
+    <div class="board"><span class="which">Lineup ${k + 1}</span><span class="score">${f1(L.proj)}<small>proj. pts</small></span></div>
+    <div class="cap"><i style="width:${Math.min(100, L.salary / cap * 100)}%"></i></div>
+    <div class="capnote">${money(L.salary)} of ${money(cap)} used</div>
+    ${L.players.map(p => `
+      <button class="prow ${p.slot === "CAPTAIN" ? "captain" : ""}" data-act="player" data-name="${esc(p.name)}" data-lineup="${k}">
+        <span class="slot">${p.slot === "CAPTAIN" ? "CAP" : p.slot}</span>
+        <span class="pname">${esc(p.name)}<em>${esc(p.team)}${p.opp ? " v " + esc(p.opp) : ""}</em></span>
+        <span class="pnum"><b>${f1(p.proj)}</b>${money(p.salary)}</span>
+        <span class="why">${esc(shortReason(p, c, c.ranks, p.slot === "CAPTAIN"))}</span>
+      </button>`).join("")}
+  </article>`;
+}
+
+function openPlayer(c, name, lineupIdx) {
+  const L = lineupIdx != null ? c.lineups[lineupIdx] : null;
+  const base = c.proj.find(p => p.name === name);
+  const p = L ? L.players.find(q => q.name === name) : { ...base, slot: null };
+  const reasons = rundown(p, c, c.ranks, L, RULES[c.type].cap);
+  const fs = factors(base);
+  const adj = fs.filter(f => !f.base);
+  const maxAdj = Math.max(1, ...adj.map(f => Math.abs(f.value)));
+  const last5 = base.info?.snap.last5 || [];
+  const maxG = Math.max(10, ...last5);
+  const title = L ? `Why he's in lineup ${lineupIdx + 1}` : "Rundown";
+  $("#panel").innerHTML = `
+    <button class="x" data-act="close" aria-label="Close">×</button>
+    <h2>${esc(p.name)}</h2>
+    <div class="meta">${esc(p.positions.join(" / "))} · ${esc(p.team)}${p.opp ? " v " + esc(p.opp) : ""}${p.status ? " · status " + esc(p.status) : ""}${p.slot ? " · " + (p.slot === "CAPTAIN" ? "Captain" : p.slot) : ""}</div>
+    <div class="stats">
+      <div><b>${p.out ? "Out" : f1(p.proj)}</b>projected</div>
+      <div><b>${money(p.salary)}</b>salary</div>
+      <div><b>${p.out ? "–" : f1(p.proj / p.salary * 1000)}</b>pts per $1k</div>
+    </div>
+    <h3>${title}</h3>
+    <ul class="reasons">${reasons.map(r => `<li>${r}</li>`).join("")}</ul>
+    ${fs.length ? `<h3>How the projection is built${p.slot === "CAPTAIN" ? " (before the 1.5× captain bonus)" : ""}</h3>
+      <div class="bars">
+        <span>Starting point</span><span></span><span class="v">${f1(fs[0].value)}</span>
+        ${adj.map(f => `<span>${esc(f.label)}</span>
+          <span class="track"><i class="${f.value < 0 ? "neg" : ""}" style="${f.value < 0 ? "right:50%" : "left:50%"};width:${Math.abs(f.value) / maxAdj * 50}%"></i></span>
+          <span class="v">${f.value >= 0 ? "+" : "−"}${f1(Math.abs(f.value))}</span>`).join("")}
+        <span><b>Projection</b></span><span></span><span class="v"><b>${f1(base.proj)}</b></span>
+      </div>
+      <p style="color:var(--muted);font-size:12.5px">The starting point comes from his averages, recent form, minutes and role. The bars show how tonight's game moves him from there.</p>` : ""}
+    ${last5.length ? `<h3>Last ${last5.length} games (Draftstars points, oldest to newest)</h3>
+      <div class="spark">${last5.map(v => `<div style="height:${Math.max(4, v / maxG * 100)}%"><span>${Math.round(v)}</span></div>`).join("")}</div>` : ""}`;
+  $("#panel").classList.add("open"); $("#panel").setAttribute("aria-hidden", "false"); $("#scrim").classList.add("open");
+  $("#panel .x").focus();
+}
+function closePlayer() { $("#panel").classList.remove("open"); $("#panel").setAttribute("aria-hidden", "true"); $("#scrim").classList.remove("open"); }
+
+function lineupText(c) {
+  return c.label + "\n" + c.lineups.map((L, k) => `Lineup ${k + 1} (${f1(L.proj)} pts, ${money(L.salary)}): ` +
+    L.players.map(p => `${p.slot === "CAPTAIN" ? "CAP" : p.slot} ${p.name}`).join(", ")).join("\n");
+}
+
+// ---------- events ----------
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-act]");
+  if (e.target.id === "scrim") return closePlayer();
+  if (!b || b.tagName === "INPUT") return;
+  const c = S.contests.find(x => x.id === S.current);
+  switch (b.dataset.act) {
+    case "select": S.current = b.dataset.id; render(); break;
+    case "add":
+      $("#error").textContent = "";
+      if (c && b.closest(".tools")) { $("#cname").value = c.label; $("#ctype").value = c.typeChoice; $("#mindiff").value = String(c.minDiff); }
+      $("#add").showModal(); $("#paste").focus(); break;
+    case "remove": S.contests = S.contests.filter(x => x !== c); S.current = S.contests[0]?.id ?? null; save(); render(); break;
+    case "more": c.count += 3; solve(c); save(); render(); break;
+    case "rebuild": solve(c); save(); render(); $("details.all")?.setAttribute("open", ""); break;
+    case "player": openPlayer(c, b.dataset.name, b.dataset.lineup != null ? Number(b.dataset.lineup) : null); break;
+    case "close": closePlayer(); break;
+    case "copy":
+      try { await navigator.clipboard.writeText(lineupText(c)); b.textContent = "Copied"; } catch { b.textContent = "Copy failed"; }
+      setTimeout(() => (b.textContent = "Copy lineups"), 1500); break;
+  }
+});
+document.addEventListener("change", (e) => {
+  const t = e.target, c = S.contests.find(x => x.id === S.current);
+  if (!c || !t.dataset?.act) return;
+  const list = t.dataset.act === "lock" ? c.locked : t.dataset.act === "excl" ? c.excluded : null;
+  if (!list) return;
+  const i = list.indexOf(t.dataset.name);
+  if (t.checked && i < 0) list.push(t.dataset.name);
+  if (!t.checked && i >= 0) list.splice(i, 1);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePlayer(); });
+document.querySelectorAll("input[name=mode]").forEach(r => r.addEventListener("change", () => {
+  const paste = document.querySelector("input[name=mode]:checked").value === "paste";
+  $("#paste-box").hidden = !paste; $("#csv-box").hidden = paste;
+}));
+$("#open-add").addEventListener("click", () => { $("#error").textContent = ""; $("#cname").value = ""; $("#add").showModal(); $("#paste").focus(); });
+$("#cancel-add").addEventListener("click", () => $("#add").close());
+$("#build").addEventListener("click", build);
+
+init();

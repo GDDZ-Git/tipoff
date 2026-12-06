@@ -1,0 +1,72 @@
+# Tip-Off: NBA lineups for Draftstars
+
+A dashboard that builds the **3 best lineups for each Draftstars NBA contest** (and 3 more each time you ask), and explains why every player is in.
+Everything runs in your browser: no Python, nothing to install, no server.
+
+## What it takes into account
+
+- Season average, last season's average and recent form (last 5 games, weighted towards the latest)
+- **Matchup:** how many fantasy points the opponent gives up to the player's position (guards / forwards / centres) over its last 15 games
+- **Home or away**
+- **Back-to-backs** and rest
+- **Game pace:** fast, high-scoring teams vs slow ones
+- **Injured teammates:** players marked O (out) on Draftstars free up minutes, and their teammates are projected higher
+- **Starting lineups:** players marked S / ES (starter / expected starter), including bench players promoted into the starting five
+- Draftstars' exact scoring: points 1, assists 1.5, rebounds 1.25, steals 2, blocks 2, turnovers −0.5, threes +0.5, double-double +1.5, triple-double +1.5
+
+It works out the rule weights itself each time the page loads, by learning from the last two-plus NBA seasons.
+Tested on past games, its projections were about 5% more accurate than season averages (average miss 7.5 points vs 7.85).
+
+## Contest types
+
+| Type | Lineup | Cap |
+|---|---|---|
+| Full-night (e.g. "NBA $20,000+ Sunday") | 2 PG, 2 SG, 2 SF, 2 PF, 1 C | $100,000 |
+| Single-game (e.g. "Trail Blazers v Grizzlies") | 1 Captain (1.5× points, 1.5× salary) + 5 Flex | $75,000 |
+
+Contests on the same games (the $20k, the $2 Mini, the Micro…) use the same player list, so they get one shared set of 3 lineups.
+
+## Using it
+
+1. On Draftstars, open the contest and click **Enter** to get to the lineup page.
+2. Press **Ctrl+A** (Mac: **Cmd+A**), then **Ctrl+C**, to copy the whole page.
+3. Paste it into the box on this page and click **Build 3 lineups**. Repeat for each contest.
+4. Each contest appears in the sidebar. Click **Give me 3 more** for extra lineups that differ from the earlier ones.
+5. **Click any player** to open his rundown:
+   - why he's in the lineup: value, form, role, matchup, home or away, injured teammates, and the best swap the cap allows
+   - a breakdown of his projection: the starting point from his averages, then exactly how much the matchup, home court, rest, pace, injuries and lineup changes add or take away
+   - his last 5 Draftstars scores
+6. Under **Every player's projection**, tick **Lock** or **Leave out**, then click **Rebuild lineups**.
+7. Enter the lineups yourself on Draftstars. Late injury news? Click **Update player list** and paste again. Your locks are kept.
+
+Contests are saved in your browser until the next day, so you can close the page and come back.
+
+The stats update automatically every day (ESPN box scores, via the open sportsdataverse project). The green status line shows the latest game included.
+
+## Putting it on GitHub (one-off, about 5 minutes)
+
+1. Sign in to github.com and click **+ → New repository**. Name it something like `nba-lineups`, set it to **Public**, and click **Create repository**.
+2. On the new repo page, click **uploading an existing file**. Drag in **everything inside this folder** (`index.html`, `README.md`, `.nojekyll`, and the `js` and `vendor` folders), then click **Commit changes**.
+   - Your computer may hide `.nojekyll` because its name starts with a dot. If so, skip it; the site still works.
+3. Go to **Settings → Pages**. Under "Build and deployment", set Source to **Deploy from a branch**, Branch to **main**, folder **/ (root)**, and click **Save**.
+4. Wait a minute, then refresh. GitHub shows your link, like `https://YOUR-NAME.github.io/nba-lineups/`. Bookmark it; it works on your phone too.
+
+A public repo makes the page code visible to anyone. It contains no personal or account information.
+
+## Before using real money
+
+Projections are averages, and real scores swing a lot. Paper-trade first: build lineups for a few weeks without entering,
+then compare their scores with each contest's winning and cashing scores. Only play for money once they'd have
+cashed comfortably more than half the time. Draftstars keeps roughly 10–15% of entry fees, so roughly break-even isn't enough.
+
+Gambling help: gamblinghelponline.org.au · 1800 858 858
+
+## Files
+
+- `index.html`: the dashboard page
+- `js/core.js`: stats processing and the projection model
+- `js/parse.js`: reads pasted Draftstars text or a Player CSV
+- `js/optimize.js`: finds the best lineups under the cap
+- `js/explain.js`: writes the player rundowns
+- `js/app.js`: the dashboard
+- `vendor/`: open-source libraries bundled in (hyparquet reads the stats files, fzstd decompresses them, HiGHS solves the lineups; all MIT-licensed)
