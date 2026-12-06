@@ -1,6 +1,6 @@
-import { parquetReadObjects } from "../vendor/hyparquet/index.js";
-import { decompress as zstd } from "../vendor/fzstd.mjs";
-import highsLoader from "../vendor/highs.mjs";
+import { parquetReadObjects } from "./index.js";
+import { decompress as zstd } from "./fzstd.mjs";
+import highsLoader from "./highs.mjs";
 import { COLUMNS, DATA_URL, cleanRows, buildHistory, trainModel, projectSlate } from "./core.js";
 import { parsePastedText, parseCSV, prepareSlate } from "./parse.js";
 import { bestLineups, RULES } from "./optimize.js";
@@ -44,7 +44,7 @@ async function init() {
   try {
     setStatus("Loading NBA stats…");
     const now = new Date(), y = now.getUTCFullYear(), cur = now.getUTCMonth() >= 8 ? y + 1 : y;
-    const highsP = highsLoader({ locateFile: (f) => new URL("../vendor/" + f, import.meta.url).href });
+    const highsP = highsLoader({ locateFile: (f) => new URL("./" + f, import.meta.url).href });
     const parts = await Promise.all([cur - 2, cur - 1, cur].map(loadSeason));
     setStatus("Training the model…");
     await new Promise(r => setTimeout(r, 20));
