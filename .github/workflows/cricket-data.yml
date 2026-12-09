@@ -1,0 +1,43 @@
+# Downloads the latest cricket stats from Cricsheet every morning and saves data/cricket.json,
+# which the Tip-Off dashboard reads. Runs on GitHub's servers; nothing runs on your computer.
+name: Update cricket stats
+
+on:
+  schedule:
+    - cron: "17 18 * * *"     # every day at about 5:17am Sydney time (summer)
+  workflow_dispatch:           # lets you run it by hand: Actions tab > Update cricket stats > Run workflow
+  push:
+    paths:
+      - scripts/build-cricket-data.mjs
+      - .github/workflows/cricket-data.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cricket-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build data/cricket.json from Cricsheet
+        run: node scripts/build-cricket-data.mjs
+      - name: Save it to the repository
+        run: |
+          git config user.name "tipoff-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/cricket.json
+          if git diff --cached --quiet; then
+            echo "No new matches."
+          else
+            git commit -m "Update cricket stats"
+            git pull --rebase
+            git push
+          fi
