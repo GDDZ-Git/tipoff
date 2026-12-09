@@ -1,4 +1,4 @@
-# Tip-Off: NBA lineups for Draftstars
+# Tip-Off: NBA and cricket lineups for Draftstars
 
 A dashboard that builds the **3 best lineups for each Draftstars NBA contest** (and 3 more each time you ask), and explains why every player is in.
 Everything runs in your browser: no Python, nothing to install, no server.
@@ -17,7 +17,20 @@ Everything runs in your browser: no Python, nothing to install, no server.
 It works out the rule weights itself each time the page loads, by learning from the last two-plus NBA seasons.
 Tested on past games, its projections were about 5% more accurate than season averages (average miss 7.5 points vs 7.85).
 
-## Contest types
+## Cricket (BBL)
+
+Paste any Draftstars cricket contest exactly like an NBA one. Tip-Off recognises it from the BAT / BOW positions.
+
+- **Lineup:** 4 batters + 3 bowlers, $100,000 cap, at most 6 from one team. All-rounders ("BAT (BOW)") can fill either.
+- **Scoring:** Draftstars' T20 rules: runs, sixes, wickets, maidens, catches, run outs, stumpings; bonuses for 50s/100s, 3/5-wicket hauls, strike rate and economy; duck −10; wides and no-balls −1.
+- **What the projection uses:** recent T20 form across the BBL, internationals and the major leagues (IPL, SA20, ILT20, PSL, CPL, Blast and more), where he bats, how many overs he bowls, the strength of the other side's likely XI, the ground, and home advantage.
+- **Before the toss** each player's projection is weighted by his chance of making the XI, and includes Draftstars' "The Sub" (a player left out is swapped for the next teammate in the same position at the same or lower price). **After the toss, click Update player list and paste again.** That's when the lineups are most accurate.
+- **Teams:** Draftstars shows each player's own team in bold. Paste normally (Ctrl+V) so Tip-Off can read it. Players whose team it had to guess show a "?" in the player table.
+- Cricket scores are far more random than NBA ones: in tests on the last two BBL seasons, the model's picks clearly beat random picks and slightly beat simple averages, but expect big night-to-night swings.
+
+**Where the cricket stats come from:** every morning a GitHub Action in this repository (`.github/workflows/cricket-data.yml`) downloads ball-by-ball data from [Cricsheet](https://cricsheet.org) and saves `data/cricket.json`. You can also run it by hand: **Actions → Update cricket stats → Run workflow**. Cricsheet usually adds matches within a day or two.
+
+## NBA contest types
 
 | Type | Lineup | Cap |
 |---|---|---|
@@ -67,6 +80,8 @@ Gambling help: gamblinghelponline.org.au · 1800 858 858
 - `js/core.js`: stats processing and the projection model
 - `js/parse.js`: reads pasted Draftstars text or a Player CSV
 - `js/optimize.js`: finds the best lineups under the cap
-- `js/explain.js`: writes the player rundowns
+- `explain.js`: writes the NBA player rundowns
+- `cricket.js`, `cricket-explain.js`: cricket model and rundowns
+- `scripts/build-cricket-data.mjs`: builds the cricket stats file (run by the GitHub Action)
 - `js/app.js`: the dashboard
 - `vendor/`: open-source libraries bundled in (hyparquet reads the stats files, fzstd decompresses them, HiGHS solves the lineups; all MIT-licensed)

@@ -1,7 +1,8 @@
 // Lineup optimiser: builds an integer program and solves it with HiGHS (WebAssembly).
 export const RULES = {
-  classic: { label: "Full-night (9 players, $100k)", cap: 100000, slots: { PG: 2, SG: 2, SF: 2, PF: 2, C: 1 } },
-  single: { label: "Single-game (Captain + 5, $75k)", cap: 75000, captainMult: 1.5, flex: 5 },
+  classic: { label: "NBA full-night (9 players, $100k)", cap: 100000, slots: { PG: 2, SG: 2, SF: 2, PF: 2, C: 1 }, maxPerTeam: 5 },
+  single: { label: "NBA single-game (Captain + 5, $75k)", cap: 75000, captainMult: 1.5, flex: 5 },
+  cricket: { label: "Cricket (4 batters + 3 bowlers, $100k)", cap: 100000, slots: { BAT: 4, BOW: 3 }, maxPerTeam: 6 },
 };
 
 function lpText(objTerms, constraints, binaries) {
@@ -18,15 +19,15 @@ export function bestLineups(highs, players, type, { n = 3, minDiff = 2, locked =
   const pool = players.map((p, i) => ({ ...p, i })).filter(p => !p.out && !excluded.includes(p.name) && isFinite(p.salary) && p.proj > 0);
   const lineups = [];
   for (let k = 0; k < n; k++) {
-    const res = type === "single" ? solveSingle(highs, pool, lineups, minDiff, locked) : solveClassic(highs, pool, lineups, minDiff, locked);
+    const res = type === "single" ? solveSingle(highs, pool, lineups, minDiff, locked) : solveClassic(highs, pool, lineups, minDiff, locked, RULES[type]);
     if (!res) break;
     lineups.push(res);
   }
   return lineups;
 }
 
-function solveClassic(highs, pool, previous, minDiff, locked) {
-  const R = RULES.classic, vars = [];
+function solveClassic(highs, pool, previous, minDiff, locked, R) {
+  const vars = [], size = Object.values(R.slots).reduce((a, b) => a + b, 0);
   pool.forEach(p => p.positions.forEach(s => { if (R.slots[s]) vars.push({ p, s, v: `x${p.i}_${s}` }); }));
   const obj = vars.map(x => [x.p.proj, x.v]);
   const cons = [];
@@ -34,8 +35,8 @@ function solveClassic(highs, pool, previous, minDiff, locked) {
   for (const p of pool) { const t = vars.filter(x => x.p === p).map(x => [1, x.v]); if (t.length > 1) cons.push([t, "<=", 1]); }
   cons.push([vars.map(x => [x.p.salary, x.v]), "<=", R.cap]);
   const teams = [...new Set(pool.map(p => p.team).filter(Boolean))];
-  if (teams.length > 1) for (const t of teams) cons.push([vars.filter(x => x.p.team === t).map(x => [1, x.v]), "<=", 8]); // at least 2 teams
-  for (const L of previous) cons.push([vars.filter(x => L.names.includes(x.p.name)).map(x => [1, x.v]), "<=", 9 - minDiff]);
+  if (teams.length > 1) for (const t of teams) cons.push([vars.filter(x => x.p.team === t).map(x => [1, x.v]), "<=", R.maxPerTeam]); // Draftstars team limit
+  for (const L of previous) cons.push([vars.filter(x => L.names.includes(x.p.name)).map(x => [1, x.v]), "<=", size - minDiff]);
   for (const name of locked) { const t = vars.filter(x => x.p.name === name).map(x => [1, x.v]); if (t.length) cons.push([t, "=", 1]); }
   const sol = run(highs, obj, cons, vars.map(x => x.v));
   if (!sol) return null;
@@ -52,8 +53,6 @@ function solveSingle(highs, pool, previous, minDiff, locked) {
   cons.push([pool.map(p => [1, `c${p.i}`]), "=", 1]);
   cons.push([pool.map(p => [1, `f${p.i}`]), "=", R.flex]);
   cons.push([pool.flatMap(p => [[p.salary * m, `c${p.i}`], [p.salary, `f${p.i}`]]), "<=", R.cap]);
-  const teams = [...new Set(pool.map(p => p.team).filter(Boolean))];
-  if (teams.length === 2) for (const t of teams) cons.push([pool.filter(p => p.team === t).flatMap(p => [[1, `c${p.i}`], [1, `f${p.i}`]]), ">=", 1]);
   for (const L of previous) {
     // the 6 picks of the earlier lineup (its captain slot + its flex slots); a new captain counts as a change
     const capPrev = pool.find(p => p.name === L.captain);

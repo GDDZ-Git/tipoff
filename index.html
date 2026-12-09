@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tip-Off · NBA lineups for Draftstars</title>
+<title>Tip-Off · NBA and cricket lineups for Draftstars</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;800&family=Work+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -71,6 +71,8 @@
   .pnum { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
   .pnum b { display: block; color: var(--text); font-size: 15px; }
   .why { grid-column: 2 / 4; font-size: 12.5px; color: var(--muted); }
+  .notice { background: var(--navy-2); border: 1px solid var(--line); border-left: 3px solid var(--court); border-radius: 10px; padding: 10px 14px; font-size: 13.5px; color: var(--muted); margin: 0 0 16px; max-width: 900px; }
+  .notice b { color: var(--text); }
   .more { margin-top: 18px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
 
   details.all { margin-top: 28px; background: var(--navy-2); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; }
@@ -140,7 +142,7 @@
 <body>
 <div class="app">
   <aside>
-    <div class="brand">Tip-Off<small>NBA lineups for Draftstars</small></div>
+    <div class="brand">Tip-Off<small>NBA and cricket lineups for Draftstars</small></div>
     <div id="status" data-kind="busy">Starting…</div>
     <button class="add" id="open-add" disabled>+ Add a contest</button>
     <nav id="contests" aria-label="Contests"></nav>
@@ -171,6 +173,7 @@
         <option value="auto">Work it out from the list</option>
         <option value="classic">Full-night: 9 players, $100k</option>
         <option value="single">Single-game: Captain + 5, $75k</option>
+        <option value="cricket">Cricket: 4 batters + 3 bowlers, $100k</option>
       </select></label>
     <label>Lineups differ by at least
       <select id="mindiff"><option value="1">1 player</option><option value="2" selected>2 players</option><option value="3">3 players</option></select></label>

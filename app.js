@@ -2,13 +2,35 @@ import { parquetReadObjects } from "./index.js";
 import { decompress as zstd } from "./fzstd.mjs";
 import highsLoader from "./highs.mjs";
 import { COLUMNS, DATA_URL, cleanRows, buildHistory, trainModel, projectSlate } from "./core.js";
-import { parsePastedText, parseCSV, prepareSlate } from "./parse.js";
+import { parsePastedText, parseCSV, prepareSlate, textFromClipboardHtml } from "./parse.js";
 import { bestLineups, RULES } from "./optimize.js";
 import { valueRanks, shortReason, rundown, factors } from "./explain.js";
+import { CRICKET_DATA_URL, buildCricketHistory, trainCricket, projectCricket, normCricTeam } from "./cricket.js";
+import { cricketShort, cricketRundown, cricketFactors } from "./cricket-explain.js";
 
 const $ = (s) => document.querySelector(s);
 const STORE = "tipoff.contests.v1";
-const S = { hist: null, model: null, highs: null, latest: null, contests: [], current: null };
+const S = { hist: null, model: null, highs: null, latest: null, contests: [], current: null, cric: null, cricModel: null, cricP: null };
+const sydDate = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(new Date());
+
+// Cricket stats load only when the first cricket contest is added
+function ensureCricket() {
+  if (!S.cricP) S.cricP = (async () => {
+    const res = await fetch(CRICKET_DATA_URL, { cache: "no-cache" });
+    if (!res.ok) throw new Error("couldn't load the cricket stats (data/cricket.json)");
+    const data = await res.json();
+    S.cric = buildCricketHistory(data);
+    S.cricModel = trainCricket(S.cric.feats);
+    showStatus();
+  })();
+  return S.cricP;
+}
+function showStatus() {
+  const age = S.latest ? (Date.parse(nyDate()) - Date.parse(S.latest)) / 86400000 : 0;
+  let t = `NBA stats to ${S.latest}`;
+  if (S.cric) t += ` · cricket stats to ${S.cric.latest}`;
+  setStatus(t + (age > 2 ? ". NBA stats look out of date." : ""), age > 2 ? "warn" : "ok");
+}
 const money = (v) => "$" + Math.round(v).toLocaleString("en-AU");
 const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -24,12 +46,11 @@ function save() {
       locked: c.locked, excluded: c.excluded, count: c.count, created: c.created }))));
   } catch { /* storage unavailable: the dashboard still works for this visit */ }
 }
-function restore() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORE) || "[]");
-    const fresh = saved.filter(c => Date.now() - c.created < 36 * 3600 * 1000);   // contests expire after a day and a half
-    for (const c of fresh) { try { S.contests.push(makeContest(c)); } catch (e) { console.warn("Couldn't restore", c.label, e); } }
-  } catch { /* ignore */ }
+async function restore() {
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem(STORE) || "[]"); } catch { /* ignore */ }
+  const fresh = saved.filter(c => Date.now() - c.created < 36 * 3600 * 1000);   // contests expire after a day and a half
+  for (const c of fresh) { try { S.contests.push(await makeContest(c)); } catch (e) { console.warn("Couldn't restore", c.label, e); } }
 }
 
 // ---------- loading ----------
@@ -54,10 +75,9 @@ async function init() {
     S.model = trainModel(S.hist.feats);
     S.latest = rows[rows.length - 1].date;
     S.highs = await highsP;
-    const age = (Date.parse(nyDate()) - Date.parse(S.latest)) / 86400000;
-    setStatus(`Stats include games up to ${S.latest}` + (age > 2 ? ". They look out of date." : ""), age > 2 ? "warn" : "ok");
+    showStatus();
     $("#open-add").disabled = false;
-    restore();
+    await restore();
     S.current = S.contests[0]?.id ?? null;
     render();
   } catch (e) {
@@ -74,8 +94,12 @@ function parseInput(input) {
   return parsed;
 }
 
-function makeContest(cfg) {
+async function makeContest(cfg) {
   const slate = prepareSlate(parseInput(cfg.input), cfg.typeChoice);
+  if (slate.type === "cricket") {
+    slate.players.forEach(p => { p.game = { home: normCricTeam(p.game.home), away: normCricTeam(p.game.away) }; if (p.team) p.team = normCricTeam(p.team); });
+    if (!S.cric) { setStatus("Loading cricket stats…"); await ensureCricket(); }
+  }
   const c = { id: cfg.id || String(Date.now()), created: cfg.created || Date.now(), input: cfg.input, typeChoice: cfg.typeChoice,
               minDiff: cfg.minDiff, locked: cfg.locked || [], excluded: cfg.excluded || [], count: cfg.count || 3,
               ...slate };
@@ -85,12 +109,14 @@ function makeContest(cfg) {
 }
 
 function prettyTitle(slate) {
-  if (slate.title) return slate.title.replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase()).replace(/^Nba/, "NBA").replace(/ V /g, " v ");
+  if (slate.title) return slate.title.replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase()).replace(/^Nba/, "NBA").replace(/^Bbl/, "BBL").replace(/^Wbbl/, "WBBL").replace(/ V /g, " v ");
+  if (slate.type === "cricket") return "Cricket: " + slate.games.join(", ").replace(/@/g, " v ");
   return (slate.type === "single" ? "Single game: " : "Full night: ") + slate.games.join(", ").replace(/@/g, " @ ");
 }
 
 function solve(c) {
-  c.proj = projectSlate(c.players, S.hist, S.model, nyDate());
+  if (c.type === "cricket") { const r = projectCricket(c.players, S.cric, S.cricModel, sydDate()); c.proj = r.players; c.cricMeta = r; }
+  else c.proj = projectSlate(c.players, S.hist, S.model, nyDate());
   c.lineups = bestLineups(S.highs, c.proj, c.type, { n: c.count, minDiff: c.minDiff, locked: c.locked, excluded: c.excluded });
   c.ranks = valueRanks(c);
 }
@@ -106,7 +132,7 @@ async function build() {
     const probe = prepareSlate(parseInput(cfg.input), cfg.typeChoice);
     const existing = S.contests.find(c => c.key === probe.key);      // same games + contest type: update it instead of duplicating
     if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, count: existing.count, label: cfg.label || existing.label });
-    const c = makeContest(cfg);
+    const c = await makeContest(cfg);
     S.contests = existing ? S.contests.map(x => x.id === c.id ? c : x) : [c, ...S.contests];
     S.current = c.id;
     save(); render();
@@ -122,7 +148,7 @@ function renderSidebar() {
   $("#contests").innerHTML = S.contests.map(c => `
     <button class="ctab" data-act="select" data-id="${c.id}" aria-current="${c.id === S.current}">
       <b>${esc(c.label)}</b>
-      <span>${c.type === "single" ? "Single game" : `${c.games.length} games`} · best ${c.lineups[0] ? f1(c.lineups[0].proj) : "–"} pts</span>
+      <span>${c.type === "cricket" ? "Cricket" : c.type === "single" ? "Single game" : `${c.games.length} games`} · best ${c.lineups[0] ? f1(c.lineups[0].proj) : "–"} pts</span>
     </button>`).join("");
 }
 
@@ -131,7 +157,7 @@ function renderMain() {
   const c = S.contests.find(x => x.id === S.current);
   if (!c) {
     m.innerHTML = `<div class="empty"><h2>Paste a contest, get three lineups.</h2>
-      <p>Copy any NBA contest's lineup page from Draftstars. Tip-Off projects every player and picks the 3 best lineups under the cap.
+      <p>Copy any NBA or cricket contest's lineup page from Draftstars. Tip-Off projects every player and picks the 3 best lineups under the cap.
          Click any player to see why he's in.</p>
       <button class="add" data-act="add" ${S.highs ? "" : "disabled"}>+ Add a contest</button></div>`;
     return;
@@ -142,13 +168,14 @@ function renderMain() {
   m.innerHTML = `
     <div class="chead">
       <div><h1>${esc(c.label)}</h1>
-        <p>${esc(rules.label)} · ${c.games.map(g => g.replace("@", " @ ")).join(", ")} · ${c.players.length} players${c.captainTab ? " · captain-tab prices converted" : ""}</p></div>
+        <p>${esc(rules.label)} · ${c.type === "cricket" ? `${c.players[0].game.home} v ${c.players[0].game.away}` : c.games.map(g => g.replace("@", " @ ")).join(", ")} · ${c.players.length} players${c.captainTab ? " · captain-tab prices converted" : ""}</p></div>
       <div class="tools">
         <button class="btn" data-act="copy">Copy lineups</button>
         <button class="btn" data-act="add">Update player list</button>
         <button class="btn quiet" data-act="remove">Remove</button>
       </div>
     </div>
+    ${c.type === "cricket" ? cricketNotice(c) : ""}
     <div class="lineups">${c.lineups.length ? c.lineups.map((L, k) => lineupCard(c, L, k)).join("") :
       `<p>No valid lineup. Check the contest type, and that enough players aren't locked out.</p>`}</div>
     <div class="more">
@@ -159,13 +186,13 @@ function renderMain() {
       <summary>Every player's projection</summary>
       <p>Tick Lock to force a player into every lineup, or Leave out to drop him, then rebuild.</p>
       <div class="tablewrap"><table>
-        <thead><tr><th>Lock</th><th>Leave out</th><th>Player</th><th>Team</th><th>Status</th><th class="n">Salary</th><th class="n">Proj.</th><th class="n">Pts per $1k</th><th class="n">In lineups</th></tr></thead>
+        <thead><tr><th>Lock</th><th>Leave out</th><th>Player</th><th>Team</th><th>Status</th>${c.type === "cricket" ? '<th class="n">Chance to play</th>' : ""}<th class="n">Salary</th><th class="n">Proj.</th><th class="n">Pts per $1k</th><th class="n">In lineups</th></tr></thead>
         <tbody>${[...c.proj].sort((a, b) => b.proj - a.proj).map(p => `
           <tr class="${p.out ? "out" : ""}">
             <td><input type="checkbox" data-act="lock" data-name="${esc(p.name)}" ${c.locked.includes(p.name) ? "checked" : ""} ${p.out ? "disabled" : ""} aria-label="Lock ${esc(p.name)}"></td>
             <td><input type="checkbox" data-act="excl" data-name="${esc(p.name)}" ${c.excluded.includes(p.name) ? "checked" : ""} ${p.out ? "disabled" : ""} aria-label="Leave out ${esc(p.name)}"></td>
             <td><button class="link" data-act="player" data-name="${esc(p.name)}">${esc(p.name)}</button> <small>${esc(p.positions.join("/"))}</small></td>
-            <td>${esc(p.team)}${p.opp ? " v " + esc(p.opp) : ""}</td><td>${esc(p.status)}</td>
+            <td>${esc(p.team)}${p.teamGuess ? "?" : ""}${p.opp ? " v " + esc(p.opp) : ""}</td><td>${esc(p.status)}</td>${c.type === "cricket" ? `<td class="n">${Math.round(p.pPlay * 100)}%</td>` : ""}
             <td class="n">${money(p.salary)}</td><td class="n">${p.out ? "Out" : f1(p.proj)}</td>
             <td class="n">${p.out ? "" : f1(p.proj / p.salary * 1000)}</td><td class="n">${inCount.get(p.name) || ""}</td>
           </tr>`).join("")}</tbody></table></div>
@@ -184,7 +211,7 @@ function lineupCard(c, L, k) {
         <span class="slot">${p.slot === "CAPTAIN" ? "CAP" : p.slot}</span>
         <span class="pname">${esc(p.name)}<em>${esc(p.team)}${p.opp ? " v " + esc(p.opp) : ""}</em></span>
         <span class="pnum"><b>${f1(p.proj)}</b>${money(p.salary)}</span>
-        <span class="why">${esc(shortReason(p, c, c.ranks, p.slot === "CAPTAIN"))}</span>
+        <span class="why">${esc(c.type === "cricket" ? cricketShort(p, c.ranks) : shortReason(p, c, c.ranks, p.slot === "CAPTAIN"))}</span>
       </button>`).join("")}
   </article>`;
 }
@@ -193,11 +220,12 @@ function openPlayer(c, name, lineupIdx) {
   const L = lineupIdx != null ? c.lineups[lineupIdx] : null;
   const base = c.proj.find(p => p.name === name);
   const p = L ? L.players.find(q => q.name === name) : { ...base, slot: null };
-  const reasons = rundown(p, c, c.ranks, L, RULES[c.type].cap);
-  const fs = factors(base);
+  const cric = c.type === "cricket";
+  const reasons = cric ? cricketRundown(p, c, c.ranks, L, RULES[c.type].cap) : rundown(p, c, c.ranks, L, RULES[c.type].cap);
+  const fs = cric ? cricketFactors(base) : factors(base);
   const adj = fs.filter(f => !f.base);
   const maxAdj = Math.max(1, ...adj.map(f => Math.abs(f.value)));
-  const last5 = base.info?.snap.last5 || [];
+  const last5 = cric ? (base.snap?.recent || []).map(g => g.f) : base.info?.snap.last5 || [];
   const maxG = Math.max(10, ...last5);
   const title = L ? `Why he's in lineup ${lineupIdx + 1}` : "Rundown";
   $("#panel").innerHTML = `
@@ -217,15 +245,22 @@ function openPlayer(c, name, lineupIdx) {
         ${adj.map(f => `<span>${esc(f.label)}</span>
           <span class="track"><i class="${f.value < 0 ? "neg" : ""}" style="${f.value < 0 ? "right:50%" : "left:50%"};width:${Math.abs(f.value) / maxAdj * 50}%"></i></span>
           <span class="v">${f.value >= 0 ? "+" : "−"}${f1(Math.abs(f.value))}</span>`).join("")}
-        <span><b>Projection</b></span><span></span><span class="v"><b>${f1(base.proj)}</b></span>
+        <span><b>${cric ? "If he plays" : "Projection"}</b></span><span></span><span class="v"><b>${f1(cric ? base.ifPlays : base.proj)}</b></span>
       </div>
-      <p style="color:var(--muted);font-size:12.5px">The starting point comes from his averages, recent form, minutes and role. The bars show how tonight's game moves him from there.</p>` : ""}
-    ${last5.length ? `<h3>Last ${last5.length} games (Draftstars points, oldest to newest)</h3>
+      <p style="color:var(--muted);font-size:12.5px">${cric ? "The starting point comes from his recent T20 form and his role (where he bats, how many overs he bowls). The bars show how this match moves him from there." : "The starting point comes from his averages, recent form, minutes and role. The bars show how tonight's game moves him from there."}</p>` : ""}
+    ${last5.length ? `<h3>Last ${last5.length} ${cric ? "T20s" : "games"} (Draftstars points, oldest to newest)</h3>
       <div class="spark">${last5.map(v => `<div style="height:${Math.max(4, v / maxG * 100)}%"><span>${Math.round(v)}</span></div>`).join("")}</div>` : ""}`;
   $("#panel").classList.add("open"); $("#panel").setAttribute("aria-hidden", "false"); $("#scrim").classList.add("open");
   $("#panel .x").focus();
 }
 function closePlayer() { $("#panel").classList.remove("open"); $("#panel").setAttribute("aria-hidden", "true"); $("#scrim").classList.remove("open"); }
+
+function cricketNotice(c) {
+  const announced = c.proj.some(p => p.pPlay === 1);
+  return `<p class="notice">${announced ? "Teams are in: players not named in the XI are left out." :
+    "Teams aren't announced yet, so each player's projection is weighted by his chance of playing. Re-paste the player list after the toss (about 30 minutes before the start) with <b>Update player list</b> for the most accurate lineups."}
+    Cricket scores swing far more than NBA ones, so expect bigger ups and downs.</p>`;
+}
 
 function lineupText(c) {
   return c.label + "\n" + c.lineups.map((L, k) => `Lineup ${k + 1} (${f1(L.proj)} pts, ${money(L.salary)}): ` +
@@ -271,5 +306,14 @@ document.querySelectorAll("input[name=mode]").forEach(r => r.addEventListener("c
 $("#open-add").addEventListener("click", () => { $("#error").textContent = ""; $("#cname").value = ""; $("#add").showModal(); $("#paste").focus(); });
 $("#cancel-add").addEventListener("click", () => $("#add").close());
 $("#build").addEventListener("click", build);
+// Keep Draftstars' bold "own team" marker when pasting (it's only in the formatted copy, not the plain text)
+$("#paste").addEventListener("paste", (e) => {
+  const html = e.clipboardData?.getData("text/html");
+  if (!html) return;
+  try {
+    const text = textFromClipboardHtml(html);
+    if (/\$\d/.test(text)) { e.preventDefault(); $("#paste").value = text; }
+  } catch (err) { console.warn("Formatted paste not readable, using plain text", err); }
+});
 
 init();

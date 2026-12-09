@@ -1,10 +1,10 @@
 // Read a Draftstars player list: either text copied from a contest's lineup page, or a CSV file.
 import { normTeam } from "./core.js";
 
-const SLOTS = ["PG", "SG", "SF", "PF", "C"];
-const STATUS_RE = /^(S|ES|O|OUT|Q|GTD|D|P|NS|INJ)$/;
-const GAME_RE = /^([A-Z]{2,4})\s*@\s*([A-Z]{2,4})$/;
-const POS_RE = /^(PG|SG|SF|PF|C|G|F)(\s*[\/(,]\s*(PG|SG|SF|PF|C|G|F)\)?)*$/;
+const SLOTS = ["PG", "SG", "SF", "PF", "C", "BAT", "BOW"];
+const STATUS_RE = /^(S|ES|O|OUT|Q|GTD|D|P|NS|INJ|IN)$/;
+const GAME_RE = /^([A-Z]{2,4})\s*(@|VS\.?|V)\s*([A-Z]{2,4})(\s*\[([A-Z]{2,4})\])?$/i;   // optional [TEAM] = his own team
+const POS_RE = /^(PG|SG|SF|PF|C|G|F|BAT|BOW|AR|ALL|WK)(\s*[\/(,]\s*(PG|SG|SF|PF|C|G|F|BAT|BOW|AR|ALL|WK)\)?)*$/;
 const SALARY_RE = /^\$\s?\d{1,3}(,\d{3})*$|^\$\d+$/;
 const OUT_CODES = ["O", "OUT", "INJ"];
 
@@ -14,6 +14,8 @@ export function parsePositions(p) {
     if (SLOTS.includes(part)) out.push(part);
     else if (part === "G") out.push("PG", "SG");
     else if (part === "F") out.push("SF", "PF");
+    else if (part === "AR" || part === "ALL") out.push("BAT", "BOW");
+    else if (part === "WK") out.push("BAT");
   }
   return [...new Set(out)];
 }
@@ -35,7 +37,8 @@ export function parsePastedText(text) {
     let k = i - 1, status = "";
     if (k >= 0 && STATUS_RE.test(lines[k])) { status = lines[k]; k--; }
     if (k < 0 || !GAME_RE.test(lines[k])) continue;          // header numbers like "SALARY CAP $100,000"
-    const game = parseGame(lines[k]); k--;
+    const game = parseGame(lines[k]);
+    const ownTeam = (lines[k].match(GAME_RE) || [])[5]; k--;
     if (k < 0 || !POS_RE.test(lines[k])) continue;
     const positions = parsePositions(lines[k]); k--;
     if (k >= 0 && /^\d{1,3}$/.test(lines[k])) k--;           // small number Draftstars shows beside some names
@@ -48,12 +51,13 @@ export function parsePastedText(text) {
       if (/^[‒–-]$/.test(lines[j])) { after.push(NaN); continue; }
       if (/^-?\d+(\.\d+)?$/.test(lines[j])) after.push(parseFloat(lines[j])); else break;
     }
-    players.push({ name, positions, game, status: status.toUpperCase(), out: OUT_CODES.includes(status.toUpperCase()),
+    players.push({ name, positions, game, team: ownTeam ? normTeam(ownTeam) : undefined, status: status.toUpperCase(), out: OUT_CODES.includes(status.toUpperCase()),
                    salary: num(lines[i]), dsAvg: after[0], dsForm: after[1] });
   }
+  const cricket = players.some(p => p.positions.includes("BAT") || p.positions.includes("BOW"));
   const single = /(^|\n)\s*FLEX\s*(\n|$)/i.test(text) || /CAP\s*\n\s*0 of 1/i.test(text);
-  const title = (lines.find(l => /^NBA\s/i.test(l) && !GAME_RE.test(l)) || "").trim();
-  return { players: dedupe(players), hint: single ? "single" : null, title };
+  const title = (lines.find(l => /^(NBA|BBL|T20|CRICKET|WBBL)\s/i.test(l) && !GAME_RE.test(l)) || "").trim();
+  return { players: dedupe(players), hint: cricket ? "cricket" : single ? "single" : null, title };
 }
 
 // CSV with a header row. Column names are matched loosely.
@@ -115,7 +119,8 @@ export function parseCSV(text) {
                    out: OUT_CODES.includes(status) || /^OUT/.test(status), salary: num(g("salary")),
                    dsAvg: num(g("avg")), dsForm: num(g("form")) });
   }
-  return { players: dedupe(players), hint: null, title: "" };
+  const cricket = players.some(p => p.positions.includes("BAT") || p.positions.includes("BOW"));
+  return { players: dedupe(players), hint: cricket ? "cricket" : null, title: "" };
 }
 
 function dedupe(players) {
@@ -127,7 +132,7 @@ function dedupe(players) {
 export function prepareSlate(parsed, typeChoice = "auto") {
   const games = [...new Set(parsed.players.map(p => p.game.away + "@" + p.game.home))];
   let type = typeChoice;
-  if (type === "auto") type = parsed.hint === "single" || games.length === 1 ? "single" : "classic";
+  if (type === "auto") type = parsed.hint === "cricket" ? "cricket" : parsed.hint === "single" || games.length === 1 ? "single" : "classic";
   let captainTab = false;
   if (type === "single") {
     // Draftstars shows Captain salaries (1.5x) by default. Base salaries are multiples of 10,
@@ -137,4 +142,33 @@ export function prepareSlate(parsed, typeChoice = "auto") {
     if (captainTab) parsed.players.forEach(p => { p.salary = Math.round(p.salary / 1.5); });
   }
   return { ...parsed, type, games, captainTab, key: type + ":" + games.sort().join(",") };
+}
+
+// When copying from Draftstars, the formatted (HTML) version of the clipboard shows each player's own team in bold
+// ("MLR vs PER" with MLR bold). Turn that HTML into the same lines as the plain text, adding "[MLR]" after the match.
+export function textFromClipboardHtml(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const bold = (el) => {
+    for (let e = el; e && e !== doc.body; e = e.parentElement) {
+      if (/^(B|STRONG)$/.test(e.tagName)) return true;
+      const w = (e.getAttribute("style") || "").match(/font-weight:\s*(\w+)/i);
+      if (w) return w[1] === "bold" || Number(w[1]) >= 600;
+    }
+    return false;
+  };
+  const toks = [];
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const t = n.nodeValue.replace(/\s+/g, " ").trim();
+    if (t) toks.push({ t, b: bold(n.parentElement) });
+  }
+  const lines = [];
+  for (let i = 0; i < toks.length; i++) {
+    const a = toks[i], v = toks[i + 1], c = toks[i + 2];
+    if (v && c && /^[A-Z]{2,4}$/.test(a.t) && /^(vs\.?|v|@)$/i.test(v.t) && /^[A-Z]{2,4}$/.test(c.t)) {
+      const own = a.b && !c.b ? a.t : c.b && !a.b ? c.t : null;
+      lines.push(`${a.t} ${v.t} ${c.t}` + (own ? ` [${own}]` : "")); i += 2;
+    } else lines.push(a.t);
+  }
+  return lines.join("\n");
 }
