@@ -35,7 +35,9 @@ export function parsePastedText(text) {
   for (let i = 0; i < lines.length; i++) {
     if (!SALARY_RE.test(lines[i])) continue;
     let k = i - 1, status = "";
-    if (k >= 0 && STATUS_RE.test(lines[k])) { status = lines[k]; k--; }
+    const tags = [];
+    while (k >= 0 && STATUS_RE.test(lines[k])) { tags.unshift(lines[k].toUpperCase()); k--; }   // e.g. "ES" then "Q"
+    status = tags.includes("O") || tags.includes("OUT") ? "O" : tags.join(" ");
     if (k < 0 || !GAME_RE.test(lines[k])) continue;          // header numbers like "SALARY CAP $100,000"
     const game = parseGame(lines[k]);
     const ownTeam = (lines[k].match(GAME_RE) || [])[5]; k--;
@@ -51,7 +53,7 @@ export function parsePastedText(text) {
       if (/^[‒–-]$/.test(lines[j])) { after.push(NaN); continue; }
       if (/^-?\d+(\.\d+)?$/.test(lines[j])) after.push(parseFloat(lines[j])); else break;
     }
-    players.push({ name, positions, game, team: ownTeam ? normTeam(ownTeam) : undefined, status: status.toUpperCase(), out: OUT_CODES.includes(status.toUpperCase()),
+    players.push({ name, positions, game, team: ownTeam ? normTeam(ownTeam) : undefined, status, out: OUT_CODES.includes(status),
                    salary: num(lines[i]), dsAvg: after[0], dsForm: after[1] });
   }
   const cricket = players.some(p => p.positions.includes("BAT") || p.positions.includes("BOW"));
@@ -62,6 +64,7 @@ export function parsePastedText(text) {
 
 // CSV with a header row. Column names are matched loosely.
 const ALIASES = {
+  id: ["player id", "playerid", "id"],
   name: ["name", "player", "player name", "playername", "full name", "nickname"],
   first: ["first name", "firstname", "first"], last: ["last name", "lastname", "surname", "last"],
   position: ["position", "pos", "positions", "player position"],
@@ -115,7 +118,7 @@ export function parseCSV(text) {
     }
     if (!game) continue;
     const status = g("status").toUpperCase();
-    players.push({ name, positions: parsePositions(g("position")), game, team: team || undefined, status,
+    players.push({ name, dsId: g("id") || undefined, positions: parsePositions(g("position")), game, team: team || undefined, status,
                    out: OUT_CODES.includes(status) || /^OUT/.test(status), salary: num(g("salary")),
                    dsAvg: num(g("avg")), dsForm: num(g("form")) });
   }

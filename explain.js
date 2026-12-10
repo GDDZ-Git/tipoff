@@ -42,7 +42,8 @@ export function shortReason(p, slate, ranks, isCaptain) {
     if (isFinite(a5) && isFinite(sa) && a5 > sa * 1.15 && bits.length < 3) bits.push(`hot: ${fmt1(a5)} over the last 5`);
   } else if (p.note) bits.push(p.note);
   if (!bits.length) bits.push(`${fmt1(p.proj / p.salary * 1000)} pts per $1k`);
-  return bits.slice(0, 3).join(" · ");
+  const t = bits.slice(0, 3).join(", ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
 // Best swap for a player within this lineup's remaining cap (shows the pick wasn't arbitrary).
@@ -83,6 +84,7 @@ export function rundown(p, slate, ranks, lineup, cap) {
   }
   out.push(`He's ${seasonTxt}${prevTxt}. His last ${s.last5.length} games: ${s.last5.map(v => Math.round(v)).join(", ")}${trend}.`);
   const role = { confirmed: "Confirmed starter", expected: "Expected to start", bench: "Coming off the bench", unknown: "Starting lineups not out yet" }[p.info.starterSource];
+  if (/(^|\s)(Q|GTD|D)(\s|$)/.test(p.status || "")) out.push(`Draftstars lists him as questionable. Check the news before lock, and re-paste if he's ruled out.`);
   out.push(`${role}. He's been playing about ${Math.round(s.ewmMin)} minutes a night.` +
     (Math.abs(e.parts.role) >= 0.4 ? ` That's a change from his usual role, worth ${signed(e.parts.role)}.` : ""));
   if (p.opp && p.info.oppRank) {

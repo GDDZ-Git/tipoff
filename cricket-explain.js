@@ -36,7 +36,8 @@ export function cricketShort(p, ranks) {
   if (e.matchup >= 0.8) bits.push(`good matchup ${signed(e.matchup)}`);
   if (e.ground >= 0.8) bits.push(`high-scoring ground ${signed(e.ground)}`);
   if (p.note && bits.length < 3) bits.push(p.note);
-  return bits.slice(0, 3).join(" · ") || `${f1(p.proj / p.salary * 1000)} pts per $1k`;
+  const t = bits.slice(0, 3).join(", ") || `${f1(p.proj / p.salary * 1000)} pts per $1k`;
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
 export function cricketRundown(p, slate, ranks, lineup, cap) {

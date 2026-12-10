@@ -204,12 +204,12 @@ export function projectCricket(slatePlayers, hist, model, todayStr) {
     r.team = cnt[0] <= cnt[1] ? codes[0] : codes[1];
   }
   // chance of making the XI
-  const confirmed = new Set(rows.filter(r => /^(S|ES|IN|P|PLAYING)$/.test(r.sp.status)).map(r => r.team));
+  const confirmed = new Set(rows.filter(r => /(^|\s)(S|ES|IN|P|PLAYING)(\s|$)/.test(r.sp.status)).map(r => r.team));
   for (const code of codes) {
     const team = rows.filter(r => r.team === code).sort((a, b) => b.sp.salary - a.sp.salary);
     team.forEach((r, i) => {
       if (r.sp.out) r.pPlay = 0;
-      else if (/^(S|ES|IN|P|PLAYING)$/.test(r.sp.status)) r.pPlay = 1;
+      else if (/(^|\s)(S|ES|IN|P|PLAYING)(\s|$)/.test(r.sp.status)) r.pPlay = 1;
       else if (confirmed.has(code)) r.pPlay = 0;          // XI announced and he's not in it
       else {
         const byPrice = i < 8 ? 0.92 : i < 10 ? 0.8 : i < 12 ? 0.55 : i < 14 ? 0.3 : 0.12;

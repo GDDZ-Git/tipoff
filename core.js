@@ -288,7 +288,7 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
   const missing = new Map(), lineupsKnown = new Set(), outNames = new Map();
   for (const m of matched) {
     if (!m.p || !m.team) continue;
-    if (/^(S|ES)$/.test(m.sp.status)) lineupsKnown.add(m.team);
+    if (/(^|\s)(S|ES)(\s|$)/.test(m.sp.status)) lineupsKnown.add(m.team);
     if (m.sp.out) {
       const s = m.p.snapshot(seasonNow, day);
       if (s.daysOff <= 21 && s.ewmMin >= 12) {
@@ -302,7 +302,7 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
     let proj, f = null, note = "", info = null;
     if (p && p.n >= 1) {
       const snap = p.snapshot(seasonNow, day);
-      const starter = /^(S|ES)$/.test(sp.status) ? 1 : (team && lineupsKnown.has(team) ? 0 : null);
+      const starter = /(^|\s)(S|ES)(\s|$)/.test(sp.status) ? 1 : (team && lineupsKnown.has(team) ? 0 : null);
       f = makeFeatureRow({
         snap, team: team ? hist.teams.get(team)?.snapshot(day) : null, opp: opp ? hist.teams.get(opp)?.snapshot(day) : null,
         league: hist.league[seasonNow], prevAvg: hist.prevSeason.get(pid + "|" + seasonNow),
@@ -314,7 +314,7 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
       info = { snap, pos, prevAvg: hist.prevSeason.get(pid + "|" + seasonNow),
                oppRank: opp ? ranks[pos].of[opp] : null, rankN: ranks[pos].n,
                teamOut: team ? (outNames.get(team) || []) : [], explain: model.explain(f.x),
-               starterSource: /^S$/.test(sp.status) ? "confirmed" : /^ES$/.test(sp.status) ? "expected" : (team && lineupsKnown.has(team) ? "bench" : "unknown") };
+               starterSource: /(^|\s)S(\s|$)/.test(sp.status) ? "confirmed" : /(^|\s)ES(\s|$)/.test(sp.status) ? "expected" : (team && lineupsKnown.has(team) ? "bench" : "unknown") };
       if (!team) note = "team not matched";
     } else {
       proj = isFinite(sp.dsForm) && isFinite(sp.dsAvg) ? 0.5 * sp.dsAvg + 0.5 * sp.dsForm : (sp.dsAvg || 0);
