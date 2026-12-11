@@ -249,6 +249,13 @@ export function projectCricket(slatePlayers, hist, model, todayStr) {
     p.subProj = subs.length ? subs[0].ifPlays * Math.max(0.5, subs[0].pPlay) : 0;
     p.subName = subs[0]?.name || null;
     p.proj = p.out || p.pPlay === 0 ? 0 : p.pPlay * p.ifPlays + (1 - p.pPlay) * p.subProj;
+    const tags = String(p.status || "").split(/\s+/).filter(Boolean);
+    const risk = tags.find(t => ["O", "OUT", "Q", "D", "GTD", "INJ", "NS"].includes(t));
+    p.safety = risk || p.out ? { safe: false, reason: "Draftstars lists him as injured or out" }
+      : p.pPlay >= 1 ? { safe: true, reason: "named in the XI" }
+      : p.pPlay === 0 ? { safe: false, reason: "not in the XI" }
+      : p.pPlay >= 0.9 ? { safe: true, reason: "a regular in this squad, very likely to play (teams not announced yet)" }
+      : { safe: false, reason: `only a ${Math.round(p.pPlay * 100)}% chance of making the XI` };
   }
   return { players: out, codes, venueRel, venue: vk, strength };
 }

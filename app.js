@@ -47,7 +47,7 @@ function setStatus(text, kind = "busy") { const el = $("#status"); el.textConten
 function save() {
   try {
     localStorage.setItem(STORE, JSON.stringify(S.contests.map(c => ({
-      id: c.id, label: c.label, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff,
+      id: c.id, label: c.label, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, allowed: c.allowed,
       locked: c.locked, excluded: c.excluded, count: c.count, created: c.created }))));
   } catch { /* storage unavailable: the dashboard still works for this visit */ }
 }
@@ -107,6 +107,7 @@ async function makeContest(cfg) {
   }
   const c = { id: cfg.id || String(Date.now()), created: cfg.created || Date.now(), input: cfg.input, typeChoice: cfg.typeChoice,
               minDiff: cfg.minDiff, locked: cfg.locked || [], excluded: cfg.excluded || [], count: cfg.count || 3,
+              safeOnly: cfg.safeOnly !== false, allowed: cfg.allowed || [],
               ...slate };
   c.label = cfg.label || prettyTitle(slate);
   solve(c);
@@ -122,7 +123,10 @@ function prettyTitle(slate) {
 function solve(c) {
   if (c.type === "cricket") { const r = projectCricket(c.players, S.cric, S.cricModel, sydDate()); c.proj = r.players; c.cricMeta = r; }
   else c.proj = projectSlate(c.players, S.hist, S.model, nyDate());
-  c.lineups = bestLineups(S.highs, c.proj, c.type, { n: c.count, minDiff: c.minDiff, locked: c.locked, excluded: c.excluded });
+  // Safe picks only: leave out risky players unless you've allowed or locked them
+  c.risky = c.proj.filter(p => p.safety && !p.safety.safe && !p.out && !c.allowed.includes(p.name) && !c.locked.includes(p.name)).map(p => p.name);
+  const excluded = c.safeOnly ? [...new Set([...c.excluded, ...c.risky])] : c.excluded;
+  c.lineups = bestLineups(S.highs, c.proj, c.type, { n: c.count, minDiff: c.minDiff, locked: c.locked, excluded });
   c.ranks = valueRanks(c);
 }
 
@@ -133,10 +137,11 @@ async function build() {
     let text;
     if (mode === "paste") { text = $("#paste").value; if (!text.trim()) throw new Error("Paste the player list first."); }
     else { const file = $("#csv").files[0]; if (!file) throw new Error("Choose the Player CSV first."); text = await file.text(); }
-    const cfg = { input: { mode, text }, typeChoice: $("#ctype").value, minDiff: Number($("#mindiff").value), label: $("#cname").value.trim() };
+    const cfg = { input: { mode, text }, typeChoice: $("#ctype").value, minDiff: Number($("#mindiff").value), label: $("#cname").value.trim(),
+                  safeOnly: $("#safeonly").checked };
     const probe = prepareSlate(parseInput(cfg.input), cfg.typeChoice);
     const existing = S.contests.find(c => c.key === probe.key);      // same games + contest type: update it instead of duplicating
-    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, count: existing.count, label: cfg.label || existing.label });
+    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, allowed: existing.allowed, count: existing.count, label: cfg.label || existing.label });
     const c = await makeContest(cfg);
     S.contests = existing ? S.contests.map(x => x.id === c.id ? c : x) : [c, ...S.contests];
     S.current = c.id;
@@ -181,11 +186,13 @@ function renderMain() {
       <div><span class="kicker">${esc(rules.label)}</span><h1>${esc(c.label)}</h1>
         <p>${esc(matchTxt)}, ${c.players.length} players${c.captainTab ? ". Captain prices were converted to base prices." : ""}</p></div>
       <div class="tools">
+        <button class="btn safe-toggle" data-act="safe" aria-pressed="${c.safeOnly}">${c.safeOnly ? "Safe picks only: on" : "Safe picks only: off"}</button>
         <button class="btn" data-act="copy">Copy lineups</button>
         <button class="btn" data-act="add">Update player list</button>
         <button class="btn quiet" data-act="remove">Remove</button>
       </div>
     </div>
+    ${safeNotice(c)}
     ${c.type === "cricket" ? cricketNotice(c) : ""}
     <div class="lineups">${c.lineups.length ? c.lineups.map((L, k) => lineupCard(c, L, k)).join("") :
       `<p>No valid lineup. Check the contest type, and that enough players aren't locked out.</p>`}</div>
@@ -195,17 +202,19 @@ function renderMain() {
     </div>
     <details class="all">
       <summary>Every player's projection (${c.proj.length})</summary>
-      <p>Tick Lock to force a player into every lineup, or Leave out to drop him, then rebuild.</p>
+      <p>Tick Lock to force a player into every lineup, or Leave out to drop him.${c.safeOnly ? " Players marked not safe are left out; tick Allow to let one back in." : ""} Then rebuild.</p>
       <div class="tablewrap"><table>
-        <thead><tr><th>Lock</th><th>Leave out</th><th>Player</th><th>Team</th><th>Status</th>${c.type === "cricket" ? '<th class="n">Chance to play</th>' : ""}<th class="n">Salary</th><th class="n">Proj.</th><th class="n">Pts per $1k</th><th class="n">In lineups</th></tr></thead>
+        <thead><tr><th>Lock</th><th>Leave out</th>${c.safeOnly ? "<th>Allow</th>" : ""}<th>Player</th><th>Team</th><th>Status</th>${c.type === "cricket" ? '<th class="n">Chance to play</th>' : ""}<th class="n">Salary</th><th class="n">Proj.</th><th class="n">Pts per $1k</th><th class="n">In lineups</th><th>Safe?</th></tr></thead>
         <tbody>${[...c.proj].sort((a, b) => b.proj - a.proj).map(p => `
-          <tr class="${p.out ? "out" : ""}">
+          <tr class="${p.out ? "out" : c.safeOnly && c.risky.includes(p.name) ? "risky" : ""}">
             <td><input type="checkbox" data-act="lock" data-name="${esc(p.name)}" ${c.locked.includes(p.name) ? "checked" : ""} ${p.out ? "disabled" : ""} aria-label="Lock ${esc(p.name)}"></td>
             <td><input type="checkbox" data-act="excl" data-name="${esc(p.name)}" ${c.excluded.includes(p.name) ? "checked" : ""} ${p.out ? "disabled" : ""} aria-label="Leave out ${esc(p.name)}"></td>
+            ${c.safeOnly ? `<td>${p.safety && !p.safety.safe && !p.out ? `<input type="checkbox" data-act="allow" data-name="${esc(p.name)}" ${c.allowed.includes(p.name) ? "checked" : ""} aria-label="Allow ${esc(p.name)} anyway">` : ""}</td>` : ""}
             <td><button class="link" data-act="player" data-name="${esc(p.name)}">${esc(p.name)}</button> <small>${esc(p.positions.join("/"))}</small></td>
             <td>${esc(p.team)}${p.teamGuess ? "?" : ""}${p.opp ? " v " + esc(p.opp) : ""}</td><td>${esc(p.status)}</td>${c.type === "cricket" ? `<td class="n">${Math.round(p.pPlay * 100)}%</td>` : ""}
             <td class="n">${money(p.salary)}</td><td class="n">${p.out ? "Out" : f1(p.proj)}</td>
             <td class="n">${p.out ? "" : f1(p.proj / p.salary * 1000)}</td><td class="n">${inCount.get(p.name) || ""}</td>
+            <td class="safe-cell">${p.out ? "" : p.safety?.safe ? '<span class="ok">Yes</span>' : `<span class="no">No</span> <small>${esc(p.safety?.reason || "")}</small>`}</td>
           </tr>`).join("")}</tbody></table></div>
       <button class="btn primary" data-act="rebuild" style="margin-top:12px">Rebuild lineups</button>
     </details>`;
@@ -238,6 +247,9 @@ function openPlayer(c, name, lineupIdx) {
   const p = L ? L.players.find(q => q.name === name) : { ...base, slot: null };
   const cric = c.type === "cricket";
   const reasons = cric ? cricketRundown(p, c, c.ranks, L, RULES[c.type].cap) : rundown(p, c, c.ranks, L, RULES[c.type].cap);
+  if (base.safety && !base.out) reasons.splice(1, 0, base.safety.safe
+    ? `<b>Safe pick:</b> ${esc(base.safety.reason)}.`
+    : `<b>Not a safe pick:</b> ${esc(base.safety.reason)}.${c.safeOnly && c.risky.includes(base.name) ? " Safe picks only is leaving him out." : ""}`);
   const fs = cric ? cricketFactors(base) : factors(base);
   const adj = fs.filter(f => !f.base);
   const maxAdj = Math.max(1, ...adj.map(f => Math.abs(f.value)));
@@ -273,6 +285,15 @@ function openPlayer(c, name, lineupIdx) {
 }
 function closePlayer() { $("#panel").classList.remove("open"); $("#panel").setAttribute("aria-hidden", "true"); $("#scrim").classList.remove("open"); }
 
+function safeNotice(c) {
+  const n = c.risky.length;
+  if (!c.safeOnly) return `<p class="notice">Safe picks only is off, so these lineups can include injured, questionable or fringe players. Turn it back on to leave them out.</p>`;
+  if (!n) return "";
+  const names = c.proj.filter(p => c.risky.includes(p.name)).sort((a, b) => b.proj - a.proj).slice(0, 4).map(p => p.name);
+  return `<p class="notice safe">Safe picks only: <b>${n} player${n > 1 ? "s" : ""} left out</b> because of an injury tag or an unreliable role (${esc(names.join(", "))}${n > 4 ? " and others" : ""}).
+    See why in the player table, where you can also allow any of them back in.</p>`;
+}
+
 function cricketNotice(c) {
   const announced = c.proj.some(p => p.pPlay === 1);
   return `<p class="notice">${announced ? "Teams are in: players not named in the XI are left out." :
@@ -302,6 +323,7 @@ document.addEventListener("click", async (e) => {
     case "rebuild": solve(c); save(); render(); $("details.all")?.setAttribute("open", ""); break;
     case "player": openPlayer(c, b.dataset.name, b.dataset.lineup != null ? Number(b.dataset.lineup) : null); break;
     case "close": closePlayer(); break;
+    case "safe": c.safeOnly = !c.safeOnly; solve(c); save(); render(); break;
     case "copyone": {
       const L = c.lineups[Number(b.dataset.lineup)];
       const txt = L.players.map(p => `${p.slot === "CAPTAIN" ? "CAP" : p.slot} ${p.name}`).join("\n");
@@ -316,7 +338,7 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("change", (e) => {
   const t = e.target, c = S.contests.find(x => x.id === S.current);
   if (!c || !t.dataset?.act) return;
-  const list = t.dataset.act === "lock" ? c.locked : t.dataset.act === "excl" ? c.excluded : null;
+  const list = t.dataset.act === "lock" ? c.locked : t.dataset.act === "excl" ? c.excluded : t.dataset.act === "allow" ? c.allowed : null;
   if (!list) return;
   const i = list.indexOf(t.dataset.name);
   if (t.checked && i < 0) list.push(t.dataset.name);

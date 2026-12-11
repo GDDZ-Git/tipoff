@@ -166,6 +166,17 @@
   select, input[type=text] { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font: 14px var(--body); }
   .dfoot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; gap: 10px; }
   #error { color: var(--neg); font-size: 13.5px; }
+  .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 13.5px; color: var(--ink-2); }
+  .check input { margin-top: 2px; accent-color: var(--ink); }
+  .safe-toggle[aria-pressed=true] { background: var(--cricket-tint); border-color: #b5e6d2; color: #08744f; }
+  .safe-toggle[aria-pressed=false] { background: #fdecec; border-color: #f6c5c6; color: #b42318; }
+  .notice.safe { background: #eef8f3; border-color: #c5ead9; color: #0f5137; }
+  .notice.safe b { color: #08402b; }
+  tr.risky td { color: var(--faint); }
+  tr.risky td button.link { color: var(--muted); }
+  .safe-cell { min-width: 220px; font-size: 13px; }
+  .safe-cell .ok { color: #08744f; font-weight: 600; }
+  .safe-cell .no { color: #b42318; font-weight: 600; }
 
   @media (max-width: 860px) {
     .topbar { padding: 10px 14px; gap: 10px; flex-wrap: wrap; }
@@ -228,6 +239,7 @@
       <select id="mindiff"><option value="1">1 player</option><option value="2" selected>2 players</option><option value="3">3 players</option></select></label>
     <label>Name (optional)<input type="text" id="cname" placeholder="e.g. Sunday main"></label>
   </div>
+  <label class="check"><input type="checkbox" id="safeonly" checked> <span><b>Safe picks only</b> (recommended). Leave out players who are injured, questionable or doubtful, or who aren't a reliable part of the rotation.</span></label>
   <div class="dfoot">
     <span id="error" role="alert"></span>
     <span><button class="btn quiet" id="cancel-add">Cancel</button> <button class="btn primary" id="build">Build lineups</button></span>

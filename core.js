@@ -60,6 +60,7 @@ class PlayerState {
     this.fpts = new EWM(5); this.mins = new EWM(4); this.fpm = new EWM(10); this.start = new EWM(5);
     this.last5 = []; this.season = null; this.seasonSum = 0; this.seasonN = 0; this.n = 0; this.lastDay = null;
     this.team = null; this.pos = "F"; this.name = "";
+    this.apps = [];                                     // his last 5 team games: played or not, minutes
   }
   snapshot(season, day) {
     const sameSeason = this.season === season;
@@ -150,7 +151,11 @@ export function buildHistory(rows) {
       }, { ...r, histN: snaps[k].n }));
     });
     // update states with today's results
-    for (const r of todays) { if (r.played) ps(r.pid).update(r); const p = ps(r.pid); p.team = r.team; p.pos = r.pos; p.name = r.name; }
+    for (const r of todays) {
+      if (r.played) ps(r.pid).update(r);
+      const p = ps(r.pid); p.team = r.team; p.pos = r.pos; p.name = r.name;
+      p.apps.push({ played: r.played, min: r.min, injured: r.injured, day: r.day }); if (p.apps.length > 5) p.apps.shift();
+    }
     const tg = new Map();
     for (const r of todays) if (!tg.has(r.gid + "|" + r.team)) tg.set(r.gid + "|" + r.team, r);
     for (const [k, r] of tg) {
@@ -321,6 +326,30 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
       note = "no NBA history found - using Draftstars average";
     }
     if (sp.out) proj = 0;
-    return { ...sp, pid, team: team || "", opp: opp || "", proj, f, note, info };
+    const safety = nbaSafety(sp, p, day);
+    return { ...sp, pid, team: team || "", opp: opp || "", proj, f, note, info, safety };
   });
+}
+
+// ---------- "Safe picks only": is this player very likely to play real minutes tonight? ----------
+export const RISK_TAGS = ["O", "OUT", "Q", "D", "GTD", "DTD", "P", "INJ", "NS"];
+const TAG_WORD = { O: "ruled out", OUT: "ruled out", Q: "questionable", D: "doubtful", GTD: "a game-time decision", DTD: "day-to-day",
+                   P: "probable (carrying an injury)", INJ: "injured", NS: "not starting / uncertain" };
+export const SAFE_MIN = 16;                             // minutes per team game over his last 5
+export function nbaSafety(sp, p, day) {
+  const tags = String(sp.status || "").split(/\s+/).filter(Boolean);
+  const risk = tags.find(t => RISK_TAGS.includes(t));
+  if (risk || sp.out) return { safe: false, reason: `Draftstars lists him as ${TAG_WORD[risk] || "out"}` };
+  const starter = tags.includes("S") || tags.includes("ES");
+  if (!p || !p.apps?.length) return starter ? { safe: true, reason: "Draftstars has him starting" } : { safe: false, reason: "no recent NBA games on record" };
+  const apps = p.apps, played = apps.filter(a => a.played).length;
+  const minPerGame = apps.reduce((a, x) => a + (x.played ? x.min : 0), 0) / apps.length;
+  const lastDay = apps[apps.length - 1].day, gap = day - lastDay;
+  const summary = `played ${played} of his last ${apps.length} games, ${Math.round(minPerGame)} minutes a game`;
+  if (starter) return { safe: true, reason: `Draftstars has him ${tags.includes("S") ? "starting" : "expected to start"}; ${summary}`, summary };
+  if (gap > 10) return { safe: false, reason: `hasn't played for ${gap} days, so his minutes are uncertain`, summary };
+  if (!apps[apps.length - 1].played) return { safe: false, reason: `didn't play in his team's last game (${summary})`, summary };
+  if (played < apps.length - 1) return { safe: false, reason: `missed ${apps.length - played} of his team's last ${apps.length} games`, summary };
+  if (minPerGame < SAFE_MIN) return { safe: false, reason: `only ${Math.round(minPerGame)} minutes a game lately, so a DNP is a real risk`, summary };
+  return { safe: true, reason: summary, summary };
 }
