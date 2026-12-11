@@ -1,5 +1,5 @@
 // Cricket (Draftstars T20 / BBL): stats history, projection model, player matching and explanations.
-import { fitRidge } from "./core.js";
+import { fitRidge, fitSpread, sampleStd } from "./core.js";
 
 export const CRICKET_DATA_URL = new URL("./data/cricket.json", import.meta.url).href;
 
@@ -53,12 +53,13 @@ class CPlayer {
     this.f = new EWM(8); this.bat = new EWM(8); this.bowl = new EWM(8); this.field = new EWM(12);
     this.fL = new EWM(30); this.batL = new EWM(30); this.bowlL = new EWM(30); this.bbl = new EWM(12);
     this.balls = new EWM(6); this.pos = new EWM(6); this.batted = new EWM(6);
-    this.n = 0; this.last = null; this.recent = []; this.team = null; this.teams = new Map();
+    this.n = 0; this.last = null; this.recent = []; this.team = null; this.teams = new Map(); this.last10 = [];
   }
   snap(day) {
     return { n: this.n, f: this.f.v, bat: this.bat.v, bowl: this.bowl.v, field: this.field.v, balls: this.balls.v,
              fL: this.fL.v, batL: this.batL.v, bowlL: this.bowlL.v, bbl: this.bbl.v, nBbl: this.nBbl || 0,
-             pos: this.pos.v, batted: this.batted.v, daysOff: this.last == null ? 400 : day - this.last, recent: [...this.recent] };
+             pos: this.pos.v, batted: this.batted.v, daysOff: this.last == null ? 400 : day - this.last, recent: [...this.recent],
+             std10: sampleStd(this.last10) };
   }
   update(r, sp, m, day) {
     this.f.add(r[16]); this.bat.add(sp.bat); this.bowl.add(sp.bowl); this.field.add(sp.field);
@@ -66,6 +67,7 @@ class CPlayer {
     if (m.e === "BBL") { this.bbl.add(r[16]); this.nBbl = (this.nBbl || 0) + 1; }
     this.balls.add(r[8]); this.pos.add(r[2] > 0 ? r[2] : 11); this.batted.add(r[2] > 0 ? 1 : 0);
     this.n++; this.last = day;
+    this.last10.push(r[16]); if (this.last10.length > 10) this.last10.shift();
     this.recent.push({ d: m.d, e: m.e, vs: m.t[1 - r[1]], f: r[16], runs: r[3], balls: r[4], wkts: r[10], overs: r[8] / 6, bp: r[2] });
     if (this.recent.length > 6) this.recent.shift();
     this.team = m.t[r[1]];
@@ -123,7 +125,7 @@ export function buildCricketHistory(data) {
       const ctx = { league, oppBowl: sides[1 - t].bowl, oppBat: sides[1 - t].bat, venue: m.e === "BBL" ? venueRel : 1,
                     home: m.e === "BBL" ? (venueKey(m.v) === homeVenueOf(m.t[t]) ? 1 : 0) : null, bbl: m.e === "BBL" };
       const { x } = features(snaps[i], ctx);
-      feats.push({ x, y: r[16], day, bbl: m.e === "BBL", major, n: snaps[i].n });
+      feats.push({ x, y: r[16], day, bbl: m.e === "BBL", major, n: snaps[i].n, sd10: snaps[i].std10 });
     });
     m.r.forEach((r, i) => P(r[0]).update(r, split(r), m, day));
     if (major) { for (const s of sides) { if (isFinite(s.bowl)) leagueAcc.bowl.push(s.bowl); if (isFinite(s.bat)) leagueAcc.bat.push(s.bat); }
@@ -144,9 +146,10 @@ function homeVenueOf(teamName) {
 }
 
 export function trainCricket(feats, toDay = Infinity) {
-  const X = [], y = [];
-  for (const f of feats) if (f.major && f.n >= 3 && f.day < toDay) { X.push(f.x); y.push(f.y); }
+  const X = [], y = [], sd10 = [];
+  for (const f of feats) if (f.major && f.n >= 3 && f.day < toDay) { X.push(f.x); y.push(f.y); sd10.push(f.sd10); }
   const m = fitRidge(X, y, 3.0);
+  m.sdOf = fitSpread(X.map(x => m.predict(x)), y, sd10);
   const p = X[0].length;
   m.explain = (x) => {
     let raw = m.ymu; for (let k = 0; k < p; k++) raw += m.w[k] * (x[k] - m.mu[k]) / m.sd[k];
@@ -249,6 +252,10 @@ export function projectCricket(slatePlayers, hist, model, todayStr) {
     p.subProj = subs.length ? subs[0].ifPlays * Math.max(0.5, subs[0].pPlay) : 0;
     p.subName = subs[0]?.name || null;
     p.proj = p.out || p.pPlay === 0 ? 0 : p.pPlay * p.ifPlays + (1 - p.pPlay) * p.subProj;
+    // spread of outcomes: his usual swing if he plays, plus the chance he's subbed out
+    const sdPlay = model.sdOf(p.ifPlays, p.snap?.std10);
+    const ex2 = p.pPlay * (sdPlay ** 2 + p.ifPlays ** 2) + (1 - p.pPlay) * p.subProj ** 2;
+    p.sd = p.proj > 0 ? Math.sqrt(Math.max(4, ex2 - p.proj ** 2)) : 0;
     const tags = String(p.status || "").split(/\s+/).filter(Boolean);
     const risk = tags.find(t => ["O", "OUT", "Q", "D", "GTD", "INJ", "NS"].includes(t));
     p.safety = risk || p.out ? { safe: false, reason: "Draftstars lists him as injured or out" }
@@ -258,4 +265,17 @@ export function projectCricket(slatePlayers, hist, model, todayStr) {
       : { safe: false, reason: `only a ${Math.round(p.pPlay * 100)}% chance of making the XI` };
   }
   return { players: out, codes, venueRel, venue: vk, strength };
+}
+
+// Actual Draftstars points in the match played on/just after a date (Cricsheet usually adds matches within a day or two).
+export function actualCricket(hist, id, date) {
+  if (!id) return null;
+  const d0 = Date.parse(date + "T00:00:00Z") / 86400000;
+  for (let i = hist.matches.length - 1; i >= 0; i--) {
+    const m = hist.matches[i]; const d = Date.parse(m.d + "T00:00:00Z") / 86400000;
+    if (d < d0 - 1) break;
+    if (d > d0 + 1) continue;
+    const r = m.r.find(x => x[0] === id); if (r) return r[16];
+  }
+  return null;
 }

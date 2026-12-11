@@ -30,6 +30,19 @@ Paste any Draftstars cricket contest exactly like an NBA one. Tip-Off recognises
 
 **Where the cricket stats come from:** every morning a GitHub Action in this repository (`.github/workflows/cricket-data.yml`) downloads ball-by-ball data from [Cricsheet](https://cricsheet.org) and saves `data/cricket.json`. You can also run it by hand: **Actions → Update cricket stats → Run workflow**. Cricsheet usually adds matches within a day or two.
 
+## Aiming to cash (top 15–20%)
+
+- **Score needed to cash:** type the lowest score that got paid in this kind of contest (from Draftstars' results). Each lineup then shows its **chance to cash**, plus a **likely range** (the middle 80% of outcomes). Once you've logged a few results, Tip-Off fills this in from the cash lines you've recorded.
+- Lineups are the highest-projected ones from **safe players only**. Tested on 171 past NBA nights, deliberately picking "steadier" players didn't raise the cash rate, but cost about 2 points on average. The real risk to a cash is a player who doesn't play, and Safe picks handles that.
+- The chance-to-cash figures allow for lineups landing about 1.5% below projection on average and scores spreading about 12% wider than predicted (both measured on past NBA nights; cricket gets a wider margin).
+
+## Results tracker
+
+- On any lineup, press **I entered this**, then add the entry fee and number of entries.
+- Open **Results** in the sidebar. Once the stats are in (NBA usually next morning, cricket within a day or two), Tip-Off works out the score. Add what you won (0 if nothing) and the cash line, then press Save.
+- Results shows your cash rate, profit, return on entry fees, average score versus the cash line, a running profit chart, and a breakdown by contest type.
+- Results are stored in your browser. Use **Export results** and **Import results** to back them up or move them between phone and computer.
+
 ## NBA contest types
 
 | Type | Lineup | Cap |
@@ -81,6 +94,7 @@ Gambling help: gamblinghelponline.org.au · 1800 858 858
 - `js/parse.js`: reads pasted Draftstars text or a Player CSV
 - `js/optimize.js`: finds the best lineups under the cap
 - `explain.js`: writes the NBA player rundowns
+- `results.js`: results tracker and chance-to-cash
 - `cricket.js`, `cricket-explain.js`: cricket model and rundowns
 - `scripts/build-cricket-data.mjs`: builds the cricket stats file (run by the GitHub Action)
 - `js/app.js`: the dashboard

@@ -7,10 +7,13 @@ import { bestLineups, RULES } from "./optimize.js";
 import { valueRanks, shortReason, rundown, factors } from "./explain.js";
 import { CRICKET_DATA_URL, buildCricketHistory, trainCricket, projectCricket, normCricTeam } from "./cricket.js";
 import { cricketShort, cricketRundown, cricketFactors } from "./cricket-explain.js";
+import { actualNba } from "./core.js";
+import { actualCricket } from "./cricket.js";
+import { loadResults, saveResults, lineupOutlook, learnedCashLine, renderResults, settled, toCSV, fromCSV } from "./results.js";
 
 const $ = (s) => document.querySelector(s);
 const STORE = "tipoff.contests.v1";
-const S = { hist: null, model: null, highs: null, latest: null, contests: [], current: null, cric: null, cricModel: null, cricP: null };
+const S = { view: "contest", results: loadResults(), rfilter: "all", hist: null, model: null, highs: null, latest: null, contests: [], current: null, cric: null, cricModel: null, cricP: null };
 const sydDate = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(new Date());
 
 // Cricket stats load only when the first cricket contest is added
@@ -47,7 +50,7 @@ function setStatus(text, kind = "busy") { const el = $("#status"); el.textConten
 function save() {
   try {
     localStorage.setItem(STORE, JSON.stringify(S.contests.map(c => ({
-      id: c.id, label: c.label, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, allowed: c.allowed,
+      id: c.id, label: c.label, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, allowed: c.allowed, cashLine: c.cashLine,
       locked: c.locked, excluded: c.excluded, count: c.count, created: c.created }))));
   } catch { /* storage unavailable: the dashboard still works for this visit */ }
 }
@@ -107,7 +110,7 @@ async function makeContest(cfg) {
   }
   const c = { id: cfg.id || String(Date.now()), created: cfg.created || Date.now(), input: cfg.input, typeChoice: cfg.typeChoice,
               minDiff: cfg.minDiff, locked: cfg.locked || [], excluded: cfg.excluded || [], count: cfg.count || 3,
-              safeOnly: cfg.safeOnly !== false, allowed: cfg.allowed || [],
+              safeOnly: cfg.safeOnly !== false, allowed: cfg.allowed || [], cashLine: cfg.cashLine ?? null,
               ...slate };
   c.label = cfg.label || prettyTitle(slate);
   solve(c);
@@ -141,10 +144,10 @@ async function build() {
                   safeOnly: $("#safeonly").checked };
     const probe = prepareSlate(parseInput(cfg.input), cfg.typeChoice);
     const existing = S.contests.find(c => c.key === probe.key);      // same games + contest type: update it instead of duplicating
-    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, allowed: existing.allowed, count: existing.count, label: cfg.label || existing.label });
+    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, allowed: existing.allowed, count: existing.count, cashLine: existing.cashLine, label: cfg.label || existing.label });
     const c = await makeContest(cfg);
     S.contests = existing ? S.contests.map(x => x.id === c.id ? c : x) : [c, ...S.contests];
-    S.current = c.id;
+    S.current = c.id; S.view = "contest";
     save(); render();
     $("#add").close();
     $("#paste").value = ""; $("#cname").value = ""; $("#csv").value = "";
@@ -155,15 +158,34 @@ async function build() {
 function render() { renderSidebar(); renderMain(); }
 
 function renderSidebar() {
+  const open = S.results.filter(r => !settled(r)).length;
+  $("#nav-results").setAttribute("aria-current", S.view === "results");
+  $("#nav-results").querySelector("span").textContent = S.results.length ? `${S.results.length} entr${S.results.length === 1 ? "y" : "ies"}${open ? `, ${open} to settle` : ""}` : "Track what you enter";
   $("#contests").innerHTML = S.contests.length ? S.contests.map(c => `
-    <button class="ctab" data-act="select" data-id="${c.id}" data-sport="${sportOf(c)}" aria-current="${c.id === S.current}">
+    <button class="ctab" data-act="select" data-id="${c.id}" data-sport="${sportOf(c)}" aria-current="${S.view === "contest" && c.id === S.current}">
       <b>${esc(c.label)}</b>
       <span>${KIND[c.type]}${c.lineups[0] ? `, top lineup ${f1(c.lineups[0].proj)}` : ""}</span>
     </button>`).join("") : `<p class="empty-list">Contests you add show up here.</p>`;
 }
 
+function scoreOf(r) {
+  const vals = r.players.map(p => {
+    const v = r.sport === "cricket" ? (S.cric ? actualCricket(S.cric, p.id, r.gameDate) : null) : (S.hist ? actualNba(S.hist, p.pid, r.gameDate) : null);
+    return v == null ? null : v * (p.slot === "CAPTAIN" ? 1.5 : 1);
+  });
+  const known = vals.filter(v => v != null).length;
+  if (known < Math.ceil(vals.length / 2)) return null;           // stats for this game aren't in yet
+  return vals.reduce((a, v) => a + (v ?? 0), 0);                    // a player with no line didn't play: 0
+}
+
 function renderMain() {
   const m = $("#main");
+  if (S.view === "results") {
+    if (S.results.some(r => r.sport === "cricket") && !S.cric) ensureCricket().then(renderMain).catch(() => {});
+    delete m.dataset.sport;
+    m.innerHTML = renderResults(S.results, S.rfilter, scoreOf);
+    return;
+  }
   const c = S.contests.find(x => x.id === S.current);
   if (!c) {
     delete m.dataset.sport;
@@ -184,7 +206,8 @@ function renderMain() {
   m.innerHTML = `
     <div class="chead">
       <div><span class="kicker">${esc(rules.label)}</span><h1>${esc(c.label)}</h1>
-        <p>${esc(matchTxt)}, ${c.players.length} players${c.captainTab ? ". Captain prices were converted to base prices." : ""}</p></div>
+        <p>${esc(matchTxt)}, ${c.players.length} players${c.captainTab ? ". Captain prices were converted to base prices." : ""}</p>
+        ${cashLineField(c)}</div>
       <div class="tools">
         <button class="btn safe-toggle" data-act="safe" aria-pressed="${c.safeOnly}">${c.safeOnly ? "Safe picks only: on" : "Safe picks only: off"}</button>
         <button class="btn" data-act="copy">Copy lineups</button>
@@ -220,14 +243,36 @@ function renderMain() {
     </details>`;
 }
 
+function cashLineOf(c) {
+  if (c.cashLine > 0) return { value: c.cashLine, basis: "yours" };
+  const l = learnedCashLine(S.results, sportOf(c), c.type, c.label);
+  return l ? { value: l.value, basis: l.basis, n: l.n } : null;
+}
+function cashLineField(c) {
+  const cl = cashLineOf(c);
+  const hint = !cl ? "Enter the lowest score that got paid in this kind of contest to see each lineup's chance of cashing."
+    : cl.basis === "yours" ? "Each lineup shows its chance of beating this score."
+    : `Typical for ${cl.basis}, from ${cl.n} contest${cl.n > 1 ? "s" : ""} you've logged. Change it if you know better.`;
+  return `<div class="cashline"><label>Score needed to cash <input type="number" inputmode="decimal" step="0.5" id="cashline" value="${cl ? Math.round(cl.value * 10) / 10 : ""}" placeholder="e.g. 290"></label>
+    <span>${hint}</span></div>`;
+}
+
 function lineupCard(c, L, k) {
   const cap = RULES[c.type].cap;
+  const o = lineupOutlook(L, sportOf(c));
+  const cl = cashLineOf(c);
+  const ch = cl ? o.chance(cl.value) : null;
+  const entered = S.results.some(r => r.contestId === c.id && r.key === L.names.join("|"));
   return `<article class="lineup">
     <div class="board">
       <span class="which">Lineup ${k + 1}<small>${money(L.salary)} of ${money(cap)}</small></span>
       <span class="score">${f1(L.proj)}<small>projected points</small></span>
     </div>
     <div class="cap" title="Salary used"><i style="width:${Math.min(100, L.salary / cap * 100)}%"></i></div>
+    <div class="outlook">
+      ${ch != null ? `<span class="chance ${ch >= 0.7 ? "good" : ch >= 0.5 ? "ok" : "low"}"><b>${Math.round(ch * 100)}%</b> chance to cash</span>` : ""}
+      <span class="range">Likely range ${Math.round(o.low)}–${Math.round(o.high)}</span>
+    </div>
     ${L.players.map(p => `
       <button class="prow ${p.slot === "CAPTAIN" ? "captain" : ""}" data-act="player" data-name="${esc(p.name)}" data-lineup="${k}">
         <span class="slot">${p.slot === "CAPTAIN" ? "CAP" : p.slot}</span>
@@ -237,6 +282,7 @@ function lineupCard(c, L, k) {
       </button>`).join("")}
     <div class="lfoot">
       <button class="btn" data-act="copyone" data-lineup="${k}">Copy</button>
+      ${entered ? `<span class="entered">Logged in Results</span>` : `<button class="btn" data-act="enter" data-lineup="${k}">I entered this</button>`}
     </div>
   </article>`;
 }
@@ -313,7 +359,27 @@ document.addEventListener("click", async (e) => {
   if (!b || b.tagName === "INPUT") return;
   const c = S.contests.find(x => x.id === S.current);
   switch (b.dataset.act) {
-    case "select": S.current = b.dataset.id; render(); break;
+    case "select": S.current = b.dataset.id; S.view = "contest"; render(); break;
+    case "results": S.view = "results"; render(); break;
+    case "rfilter": S.rfilter = b.dataset.f; renderMain(); break;
+    case "enter": openEnter(c, Number(b.dataset.lineup)); break;
+    case "settle": {
+      const card = b.closest(".scard"), r = S.results.find(x => x.id === b.dataset.rid);
+      for (const inp of card.querySelectorAll("input[data-field]")) r[inp.dataset.field] = inp.value === "" ? null : Number(inp.value);
+      if (r.won == null) { card.querySelector("input[data-field=won]").focus(); break; }
+      if (r.dsScore == null) { const a = scoreOf(r); if (a != null) r.actual = a; }
+      saveResults(S.results); render(); break;
+    }
+    case "reopen": { const r = S.results.find(x => x.id === b.dataset.rid); r.won = null; saveResults(S.results); render(); break; }
+    case "delentry":
+      if (b.dataset.armed) { S.results = S.results.filter(x => x.id !== b.dataset.rid); saveResults(S.results); render(); }
+      else { b.dataset.armed = "1"; b.textContent = "Tap again to delete"; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = "Delete"; } }, 3000); }
+      break;
+    case "export": {
+      const blob = new Blob([toCSV(S.results)], { type: "text/csv" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `tipoff-results-${sydDate()}.csv`;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); break;
+    }
     case "add":
       $("#error").textContent = "";
       if (c && b.closest(".tools")) { $("#cname").value = c.label; $("#ctype").value = c.typeChoice; $("#mindiff").value = String(c.minDiff); }
@@ -345,6 +411,46 @@ document.addEventListener("change", (e) => {
   if (!t.checked && i >= 0) list.splice(i, 1);
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePlayer(); });
+document.addEventListener("change", async (e) => {
+  if (e.target.id === "cashline") {
+    const c = S.contests.find(x => x.id === S.current); if (!c) return;
+    const v = Number(e.target.value); c.cashLine = v > 0 ? v : null; save(); renderMain();
+  }
+  if (e.target.id === "import") {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const incoming = fromCSV(await f.text()); const have = new Set(S.results.map(r => r.id));
+      const added = incoming.filter(r => !have.has(r.id));
+      S.results = [...S.results, ...added]; saveResults(S.results); render();
+      alertBox(`Imported ${added.length} entr${added.length === 1 ? "y" : "ies"}${incoming.length - added.length ? ` (${incoming.length - added.length} already here)` : ""}.`);
+    } catch (err) { alertBox(err.message); }
+  }
+});
+function alertBox(msg) { const el = document.createElement("div"); el.className = "toast"; el.textContent = msg; document.body.appendChild(el); setTimeout(() => el.remove(), 3500); }
+
+// "I entered this": log a lineup in Results
+let enterCtx = null;
+function openEnter(c, k) {
+  enterCtx = { c, k };
+  $("#e-contest").value = c.label; $("#e-fee").value = $("#e-fee").value || ""; $("#e-n").value = "1"; $("#e-error").textContent = "";
+  $("#enterdlg").showModal(); $("#e-fee").focus();
+}
+$("#e-save").addEventListener("click", () => {
+  const { c, k } = enterCtx, L = c.lineups[k];
+  const fee = Number($("#e-fee").value), n = Math.max(1, Math.round(Number($("#e-n").value) || 1));
+  if (!(fee >= 0) || $("#e-fee").value === "") { $("#e-error").textContent = "Enter the entry fee (0 for a free contest)."; return; }
+  const o = lineupOutlook(L, sportOf(c)), cl = cashLineOf(c);
+  S.results.push({
+    id: String(Date.now()) + Math.random().toString(36).slice(2, 6), created: Date.now(), contestId: c.id, key: L.names.join("|"),
+    gameDate: sportOf(c) === "cricket" ? sydDate() : nyDate(), sport: sportOf(c), type: c.type, contest: $("#e-contest").value.trim() || c.label,
+    fee, entries: n, proj: Math.round(L.proj * 10) / 10, sd: Math.round(o.sd * 10) / 10,
+    chanceAtEntry: cl ? Math.round(o.chance(cl.value) * 1000) / 1000 : null, cashLineAtEntry: cl ? cl.value : null,
+    actual: null, dsScore: null, cashLine: null, won: null,
+    players: L.players.map(p => ({ name: p.name, slot: p.slot, pid: p.pid ?? null, id: p.id ?? null, proj: Math.round(p.proj * 10) / 10, salary: p.salary })),
+  });
+  saveResults(S.results); $("#enterdlg").close(); render();
+});
+$("#e-cancel").addEventListener("click", () => $("#enterdlg").close());
 document.querySelectorAll("input[name=mode]").forEach(r => r.addEventListener("change", () => {
   const paste = document.querySelector("input[name=mode]:checked").value === "paste";
   $("#paste-box").hidden = !paste; $("#csv-box").hidden = paste;

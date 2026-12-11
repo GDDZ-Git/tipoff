@@ -178,7 +178,64 @@
   .safe-cell .ok { color: #08744f; font-weight: 600; }
   .safe-cell .no { color: #b42318; font-weight: 600; }
 
+  /* chance to cash */
+  .cashline { margin-top: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+  .cashline label { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink-2); font-size: 13.5px; }
+  .cashline input { width: 96px; padding: 6px 8px; }
+  .outlook { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 2px 18px 10px; font-size: 13px; color: var(--muted); }
+  .chance { padding: 3px 10px; border-radius: 999px; font-weight: 600; }
+  .chance b { font-size: 14px; }
+  .chance.good { background: var(--cricket-tint); color: #08744f; }
+  .chance.ok { background: #fff6e5; color: #93500a; }
+  .chance.low { background: #fdecec; color: #b42318; }
+  .entered { align-self: center; font-size: 13px; font-weight: 600; color: #08744f; }
+  .lfoot { align-items: center; }
+
+  /* results */
+  .ctab.results { margin-bottom: 14px; }
+  .ctab.results::before { background: var(--ink); border-radius: 50%; }
+  .kicker.plain { color: var(--ink-2); background: var(--line-soft); }
+  .fchip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 14px; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+  .fchip[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 10px; }
+  .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; color: var(--muted); font-size: 13px; }
+  .tile b { display: block; font-family: var(--display); font-weight: 800; font-size: 36px; line-height: 1; color: var(--ink); margin-bottom: 4px; }
+  .tile.lead b { color: var(--ink); }
+  .tile.pos b, td.pos { color: #08744f; }
+  .tile.neg b, td.neg { color: #b42318; }
+  .hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+  .chart { margin: 18px 0 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; }
+  .chart figcaption { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
+  .chart svg { width: 100%; height: auto; display: block; }
+  .chart .zero { stroke: var(--line); stroke-dasharray: 4 4; }
+  .chart path { fill: none; stroke-width: 2.5; stroke-linejoin: round; }
+  .chart path.up { stroke: var(--cricket); } .chart path.down { stroke: var(--neg); }
+  .chart circle.up { fill: var(--cricket); } .chart circle.down { fill: var(--neg); }
+  h2.sec { font-size: 17px; font-weight: 700; margin: 28px 0 10px; }
+  .settle { display: grid; gap: 12px; }
+  .scard { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .shead { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .shead b { display: block; font-size: 15px; }
+  .shead span, .sproj span { color: var(--muted); font-size: 13px; }
+  .sproj { text-align: right; font-size: 13px; color: var(--muted); }
+  .sproj b { font-size: 16px; color: var(--ink); margin-left: 4px; }
+  .sproj span { display: block; }
+  .splayers { font-size: 13px; color: var(--ink-2); margin: 8px 0 10px; }
+  .sfields { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+  .sfields label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+  .sfields input { width: 130px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: 14px var(--body); }
+  table.res { min-width: 640px; }
+  table.res td small { color: var(--muted); margin-left: 4px; }
+  .btn.sm { padding: 4px 8px; font-size: 12.5px; }
+  .io { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 28px; }
+  .io .hint { margin: 0; }
+  .empty.small { margin: 30px 0; text-align: left; }
+  .dsub { color: var(--muted); font-size: 14px; margin: 6px 0 4px; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 20; box-shadow: var(--shadow); }
+
   @media (max-width: 860px) {
+    .tiles { grid-template-columns: repeat(2, 1fr); }
+    .ctab.results { margin-bottom: 0; }
     .topbar { padding: 10px 14px; gap: 10px; flex-wrap: wrap; }
     .tag { display: none; }
     #status { order: 3; width: 100%; margin: 0; font-size: 12px; }
@@ -204,6 +261,7 @@
 </header>
 <div class="app">
   <aside>
+    <button class="ctab results" id="nav-results" data-act="results" aria-current="false"><b>Results</b><span>Track what you enter</span></button>
     <h2>Contests</h2>
     <nav id="contests" aria-label="Contests"></nav>
     <div class="side-foot">Projections are estimates. Test them without money first.<br>
@@ -244,6 +302,18 @@
     <span id="error" role="alert"></span>
     <span><button class="btn quiet" id="cancel-add">Cancel</button> <button class="btn primary" id="build">Build lineups</button></span>
   </div>
+</dialog>
+
+<dialog id="enterdlg">
+  <h2>Log this lineup</h2>
+  <p class="dsub">It goes into Results. Once the game's stats are in, Tip-Off works out the score. You add what you won and the score needed to cash.</p>
+  <div class="opts">
+    <label>Contest<input type="text" id="e-contest"></label>
+    <label>Entry fee ($)<input type="number" id="e-fee" min="0" step="0.5" inputmode="decimal" placeholder="e.g. 10"></label>
+    <label>Number of entries<input type="number" id="e-n" min="1" step="1" value="1" inputmode="numeric"></label>
+  </div>
+  <div class="dfoot"><span id="e-error" role="alert"></span>
+    <span><button class="btn quiet" id="e-cancel">Cancel</button> <button class="btn primary" id="e-save">Save</button></span></div>
 </dialog>
 
 <script type="module" src="app.js"></script>

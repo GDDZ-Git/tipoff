@@ -55,10 +55,16 @@ class EWM {
   get v() { return this.w ? this.s / this.w : NaN; }
 }
 
+export function sampleStd(a) {
+  if (!a || a.length < 4) return NaN;
+  const m = a.reduce((x, y) => x + y, 0) / a.length;
+  return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1));
+}
+
 class PlayerState {
   constructor() {
     this.fpts = new EWM(5); this.mins = new EWM(4); this.fpm = new EWM(10); this.start = new EWM(5);
-    this.last5 = []; this.season = null; this.seasonSum = 0; this.seasonN = 0; this.n = 0; this.lastDay = null;
+    this.last5 = []; this.last10 = []; this.season = null; this.seasonSum = 0; this.seasonN = 0; this.n = 0; this.lastDay = null;
     this.team = null; this.pos = "F"; this.name = "";
     this.apps = [];                                     // his last 5 team games: played or not, minutes
   }
@@ -71,11 +77,13 @@ class PlayerState {
       seasonN: sameSeason ? this.seasonN : 0,
       daysOff: this.lastDay == null ? 30 : Math.min(60, day - this.lastDay),
       last5: [...this.last5],
+      std10: sampleStd(this.last10),
     };
   }
   update(r) {
     this.fpts.add(r.fpts); this.mins.add(r.min); this.fpm.add(r.fpts / Math.max(r.min, 1)); this.start.add(r.starter);
     this.last5.push(r.fpts); if (this.last5.length > 5) this.last5.shift();
+    this.last10.push(r.fpts); if (this.last10.length > 10) this.last10.shift();
     if (this.season !== r.season) { this.season = r.season; this.seasonSum = 0; this.seasonN = 0; }
     this.seasonSum += r.fpts; this.seasonN += 1; this.n += 1; this.lastDay = r.day;
   }
@@ -127,6 +135,8 @@ export function buildHistory(rows) {
   const ts = (t) => teams.get(t) || (teams.set(t, new TeamState()), teams.get(t));
 
   const feats = [];
+  const games = new Map();                            // pid -> [{date, fpts, played}] for checking results later
+  for (const r of rows) { if (!games.has(r.pid)) games.set(r.pid, []); games.get(r.pid).push({ date: r.date, fpts: r.fpts, played: r.played }); }
   let i = 0;
   while (i < rows.length) {                           // process one day at a time
     const day = rows[i].day; let j = i;
@@ -164,7 +174,7 @@ export function buildHistory(rows) {
     }
     i = j;
   }
-  return { feats, players, teams, league, prevSeason };
+  return { feats, players, teams, league, prevSeason, games };
 }
 
 // One feature row. `out` holds the target/labels for history rows.
@@ -197,7 +207,7 @@ export function makeFeatureRow(ctx, out = {}) {
     s.daysOff > 10 ? ewmF : 0,                        // returning from a long absence
     s.n < 5 ? 1 : 0, Math.min(s.n, 82) / 82,
   ];
-  return { x, ...out, oppAllow, pace, home, b2b, missing: ctx.missing, starter, ewmMin, seasonAvg };
+  return { x, ...out, oppAllow, pace, home, b2b, missing: ctx.missing, starter, ewmMin, seasonAvg, sd10: s.std10 };
 }
 export const ADJUSTMENTS = { matchup: [7], pace: [8], home: [9, 10], rest: [11, 12], injuries: [13, 14], role: [15] };
 export const FEATURE_NAMES = ["recent form", "last 5 avg", "season avg", "last season avg", "blended avg",
@@ -247,9 +257,26 @@ function solve(A, b) {                                // Gaussian elimination wi
 }
 
 export function trainModel(feats, fromDay = -Infinity, toDay = Infinity) {
-  const X = [], y = [];
-  for (const f of feats) if (f.played && f.day >= fromDay && f.day < toDay && f.histN >= 1) { X.push(f.x); y.push(f.fpts); }
-  return fitRidge(X, y, 1.0);
+  const X = [], y = [], sd10 = [];
+  for (const f of feats) if (f.played && f.day >= fromDay && f.day < toDay && f.histN >= 1) { X.push(f.x); y.push(f.fpts); sd10.push(f.sd10); }
+  const m = fitRidge(X, y, 1.0);
+  m.sdOf = fitSpread(X.map(x => m.predict(x)), y, sd10);
+  return m;
+}
+
+// How far a player's score typically lands from his projection: blends the model's usual miss at that
+// projection with how much this particular player's scores have swung over his last 10 games.
+export function fitSpread(pred, y, ownSd) {
+  const rows = [], t = [];
+  const meanOwn = ownSd.filter(isFinite).reduce((a, b) => a + b, 0) / Math.max(1, ownSd.filter(isFinite).length);
+  for (let i = 0; i < pred.length; i++) {
+    const o = isFinite(ownSd[i]) ? ownSd[i] : meanOwn;
+    rows.push([1, pred[i], o]); t.push(Math.abs(y[i] - pred[i]) * 1.2533);   // mean |miss| -> standard deviation
+  }
+  const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], b = [0, 0, 0];
+  for (let i = 0; i < rows.length; i++) for (let a = 0; a < 3; a++) { b[a] += rows[i][a] * t[i]; for (let c = 0; c < 3; c++) A[a][c] += rows[i][a] * rows[i][c]; }
+  const w = solve(A, b);
+  return (proj, own) => Math.max(2, w[0] + w[1] * proj + w[2] * (isFinite(own) ? own : meanOwn));
 }
 
 // ---------- name matching ----------
@@ -327,7 +354,8 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
     }
     if (sp.out) proj = 0;
     const safety = nbaSafety(sp, p, day);
-    return { ...sp, pid, team: team || "", opp: opp || "", proj, f, note, info, safety };
+    const sd = sp.out ? 0 : model.sdOf(proj, f?.sd10);
+    return { ...sp, pid, team: team || "", opp: opp || "", proj, sd, f, note, info, safety };
   });
 }
 
@@ -353,3 +381,12 @@ export function nbaSafety(sp, p, day) {
   if (minPerGame < SAFE_MIN) return { safe: false, reason: `only ${Math.round(minPerGame)} minutes a game lately, so a DNP is a real risk`, summary };
   return { safe: true, reason: summary, summary };
 }
+
+// Actual Draftstars points for a player on (or just after) a date, once the stats are in. null = not played yet / no stats.
+export function actualNba(hist, pid, date) {
+  const g = hist.games.get(pid); if (!g) return null;
+  const d0 = dayNum(date);
+  const hit = g.find(x => { const d = dayNum(x.date); return d >= d0 && d <= d0 + 1; });
+  return hit ? hit.fpts : null;
+}
+export const latestNbaDate = (hist) => { let m = ""; for (const g of hist.games.values()) { const d = g[g.length - 1].date; if (d > m) m = d; } return m; };
