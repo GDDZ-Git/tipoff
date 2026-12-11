@@ -149,6 +149,7 @@ async function build() {
     S.contests = existing ? S.contests.map(x => x.id === c.id ? c : x) : [c, ...S.contests];
     S.current = c.id; S.view = "contest";
     save(); render();
+    if (probe.corrected) alertBox(`This contest has ${probe.slots || ""} slots, so I built ${RULES[probe.type].label} lineups instead of ${RULES[probe.corrected.from].label}.`);
     $("#add").close();
     $("#paste").value = ""; $("#cname").value = ""; $("#csv").value = "";
   } catch (e) { console.error(e); $("#error").textContent = e.message; }
@@ -381,7 +382,7 @@ document.addEventListener("click", async (e) => {
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); break;
     }
     case "add":
-      $("#error").textContent = "";
+      $("#error").textContent = ""; $("#ctype").value = "auto";
       if (c && b.closest(".tools")) { $("#cname").value = c.label; $("#ctype").value = c.typeChoice; $("#mindiff").value = String(c.minDiff); }
       $("#add").showModal(); $("#paste").focus(); break;
     case "remove": S.contests = S.contests.filter(x => x !== c); S.current = S.contests[0]?.id ?? null; save(); render(); break;
@@ -455,7 +456,7 @@ document.querySelectorAll("input[name=mode]").forEach(r => r.addEventListener("c
   const paste = document.querySelector("input[name=mode]:checked").value === "paste";
   $("#paste-box").hidden = !paste; $("#csv-box").hidden = paste;
 }));
-$("#open-add").addEventListener("click", () => { $("#error").textContent = ""; $("#cname").value = ""; $("#add").showModal(); $("#paste").focus(); });
+$("#open-add").addEventListener("click", () => { $("#error").textContent = ""; $("#cname").value = ""; $("#ctype").value = "auto"; $("#add").showModal(); $("#paste").focus(); });
 $("#cancel-add").addEventListener("click", () => $("#add").close());
 $("#build").addEventListener("click", build);
 // Keep Draftstars' bold "own team" marker when pasting (it's only in the formatted copy, not the plain text)

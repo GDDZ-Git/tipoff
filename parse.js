@@ -59,7 +59,8 @@ export function parsePastedText(text) {
   const cricket = players.some(p => p.positions.includes("BAT") || p.positions.includes("BOW"));
   const single = /(^|\n)\s*FLEX\s*(\n|$)/i.test(text) || /CAP\s*\n\s*0 of 1/i.test(text);
   const title = (lines.find(l => /^(NBA|BBL|T20|CRICKET|WBBL)\s/i.test(l) && !GAME_RE.test(l)) || "").trim();
-  return { players: dedupe(players), hint: cricket ? "cricket" : single ? "single" : null, title };
+  const slotsM = text.match(/lineup\s*\(\s*\d+\s*\/\s*(\d+)\s*\)/i);   // Draftstars shows "Lineup (0/6)" etc.
+  return { players: dedupe(players), hint: cricket ? "cricket" : single ? "single" : null, title, slots: slotsM ? Number(slotsM[1]) : null };
 }
 
 // CSV with a header row. Column names are matched loosely.
@@ -135,7 +136,13 @@ function dedupe(players) {
 export function prepareSlate(parsed, typeChoice = "auto") {
   const games = [...new Set(parsed.players.map(p => p.game.away + "@" + p.game.home))];
   let type = typeChoice;
-  if (type === "auto") type = parsed.hint === "cricket" ? "cricket" : parsed.hint === "single" || games.length === 1 ? "single" : "classic";
+  const auto = parsed.hint === "cricket" ? "cricket" : parsed.hint === "single" || games.length === 1 ? "single" : "classic";
+  // The page's own slot count wins: 6 = Captain + 5, 9 = full night, 7 = cricket
+  const bySlots = { 6: "single", 9: "classic", 7: "cricket" }[parsed.slots];
+  const detected = bySlots || (parsed.hint ? auto : null);
+  let corrected = null;
+  if (type === "auto") type = detected || auto;
+  else if (detected && detected !== type) { corrected = { from: type, to: detected }; type = detected; }
   let captainTab = false;
   if (type === "single") {
     // Draftstars shows Captain salaries (1.5x) by default. Base salaries are multiples of 10,
@@ -144,7 +151,7 @@ export function prepareSlate(parsed, typeChoice = "auto") {
     captainTab = sal.length > 5 && sal.every(s => Math.round(s) % 15 === 0) && sal.some(s => Math.round(s) % 30 !== 0);
     if (captainTab) parsed.players.forEach(p => { p.salary = Math.round(p.salary / 1.5); });
   }
-  return { ...parsed, type, games, captainTab, key: type + ":" + games.sort().join(",") };
+  return { ...parsed, type, games, captainTab, corrected, key: type + ":" + games.sort().join(",") };
 }
 
 // When copying from Draftstars, the formatted (HTML) version of the clipboard shows each player's own team in bold
