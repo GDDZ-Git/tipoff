@@ -1,10 +1,12 @@
 // Results tracker: lineups you entered, how they scored, what they won. Stored in this browser (export to move devices).
 const KEY = "tipoff.results.v1";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const money = (v) => (v < 0 ? "−$" : "$") + Math.abs(Math.round(v * 100) / 100).toLocaleString("en-AU", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const money = (v) => { const a = Math.abs(Math.round(v * 100) / 100);
+  return (v < 0 ? "−$" : "$") + a.toLocaleString("en-AU", { minimumFractionDigits: Number.isInteger(a) ? 0 : 2, maximumFractionDigits: 2 }); };
+const pct = (v) => (v < 0 ? "−" : "") + Math.abs(Math.round(v * 100)) + "%";
 const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 export const KIND = { classic: "NBA full night", single: "NBA single game", cricket: "BBL cricket" };
-export const FORMAT = { gpp: "Tournament", double: "Double Up / 50-50", h2h: "1v1" };
+export const FORMAT = { gpp: "Tournament", double: "Double / Triple Up", small: "6-player", h2h: "1v1" };
 // How alike two lineups in the same contest tend to be (shared players move together): single games share the most.
 const OVERLAP = { single: 0.55, cricket: 0.45, classic: 0.3 };
 
@@ -54,7 +56,7 @@ export function summarise(list) {
   const cashed = s.filter(r => Number(r.won) > 0).length;
   const withLine = s.filter(r => Number(r.cashLine) > 0 && isFinite(r.score));
   const margin = withLine.length ? withLine.reduce((a, r) => a + (r.score - r.cashLine), 0) / withLine.length : null;
-  const projGap = s.filter(r => isFinite(r.score)).map(r => r.score - r.proj);
+  const projGap = s.filter(r => isFinite(r.score) && isFinite(r.proj) && r.proj > 0).map(r => r.score - r.proj);
   return { n: s.length, spent, won, profit: won - spent, roi: spent ? (won - spent) / spent : null, cashRate: s.length ? cashed / s.length : null,
            margin, projGap: projGap.length ? projGap.reduce((a, b) => a + b, 0) / projGap.length : null, pending: list.length - s.length };
 }
@@ -86,6 +88,8 @@ export function fromCSV(text) {
   });
 }
 
+const ordinal = (n) => { const s = ["th", "st", "nd", "rd"], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
+
 // ---------- rendering ----------
 function profitChart(list) {
   const s = list.filter(settled).sort((a, b) => (a.gameDate + a.created).localeCompare(b.gameDate + b.created));
@@ -107,13 +111,16 @@ function breakdown(list) {
   const groups = new Map();
   for (const r of list.filter(settled)) { const k = r.type + "|" + (r.format || "gpp"); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
   if (!groups.size) return "";
+  const lines = list.some(r => settled(r) && Number(r.cashLine) > 0);   // the Draftstars export has no cash lines; show these once you add some
+  const sorted = [...groups].sort((a, b) => b[1].length - a[1].length);
   return `<h2 class="sec">By contest type</h2><div class="tablewrap"><table class="res">
-    <thead><tr><th>Contest type</th><th class="n">Entries</th><th class="n">Cashed / won</th><th class="n">Profit</th><th class="n">Return</th><th class="n">Typical line to beat</th><th class="n">Your score vs line</th></tr></thead>
-    <tbody>${[...groups].map(([k, rs]) => { const [type, fmt] = k.split("|"); const s = summarise(rs);
+    <thead><tr><th>Contest type</th><th class="n">Entries</th><th class="n">Cashed / won</th><th class="n">Spent</th><th class="n">Profit</th><th class="n">Return</th>
+      ${lines ? `<th class="n">Typical line to beat</th><th class="n">Your score vs line</th>` : ""}</tr></thead>
+    <tbody>${sorted.map(([k, rs]) => { const [type, fmt] = k.split("|"); const s = summarise(rs);
       const cl = fmt === "h2h" ? learnedOpponent(rs, type) : learnedCashLine(rs, null, type, null);
       return `<tr><td>${esc(KIND[type] || type)} <small>${esc(FORMAT[fmt] || "")}</small></td><td class="n">${s.n}</td><td class="n">${Math.round(s.cashRate * 100)}%</td>
-        <td class="n ${s.profit >= 0 ? "pos" : "neg"}">${money(s.profit)}</td><td class="n">${s.roi == null ? "" : Math.round(s.roi * 100) + "%"}</td>
-        <td class="n">${cl ? f1(cl.value) + (fmt === "h2h" ? " (opponent)" : "") : ""}</td><td class="n">${s.margin == null ? "" : (s.margin >= 0 ? "+" : "−") + f1(Math.abs(s.margin))}</td></tr>`; }).join("")}
+        <td class="n">${money(s.spent)}</td><td class="n ${s.profit >= 0 ? "pos" : "neg"}">${money(s.profit)}</td><td class="n">${s.roi == null ? "" : pct(s.roi)}</td>
+        ${lines ? `<td class="n">${cl ? f1(cl.value) + (fmt === "h2h" ? " (opponent)" : "") : ""}</td><td class="n">${s.margin == null ? "" : (s.margin >= 0 ? "+" : "−") + f1(Math.abs(s.margin))}</td>` : ""}</tr>`; }).join("")}
     </tbody></table></div>`;
 }
 
@@ -132,25 +139,26 @@ export function renderResults(list, filter, scoreOf) {
   <div class="tiles">
     ${tile(s.n ? Math.round(s.cashRate * 100) + "%" : "–", `cashed or won (${s.n} settled)`, "lead")}
     ${tile(s.n ? money(s.profit) : "–", "profit", s.profit > 0 ? "pos" : s.profit < 0 ? "neg" : "")}
-    ${tile(s.roi == null ? "–" : Math.round(s.roi * 100) + "%", "return on entry fees")}
-    ${tile(s.margin == null ? "–" : (s.margin >= 0 ? "+" : "−") + f1(Math.abs(s.margin)), "average score vs line to beat")}
+    ${tile(s.roi == null ? "–" : pct(s.roi), "return on entry fees")}
+    ${s.margin == null ? tile(s.n ? money(s.spent) : "–", "spent on entries") : tile((s.margin >= 0 ? "+" : "−") + f1(Math.abs(s.margin)), "average score vs line to beat")}
   </div>
   ${s.n >= 1 && s.n < 30 ? `<p class="hint">Results from fewer than about 30 entries mostly reflect luck. Keep logging before drawing conclusions.</p>` : ""}
   ${profitChart(sel)}
   ${open.length ? `<h2 class="sec">To settle (${open.length})</h2><div class="settle">${open.map(r => settleCard(r)).join("")}</div>` : ""}
   ${breakdown(sel)}
   ${done.length ? `<h2 class="sec">History</h2><div class="tablewrap"><table class="res">
-    <thead><tr><th>Date</th><th>Contest</th><th class="n">Entries</th><th class="n">Projected</th><th class="n">Scored</th><th class="n">Line to beat</th><th class="n">Won</th><th class="n">Profit</th><th></th></tr></thead>
+    <thead><tr><th>Date</th><th>Contest</th><th class="n">Entries</th><th class="n">Projected</th><th class="n">Scored</th><th class="n">Line to beat</th><th class="n">Finished</th><th class="n">Won</th><th class="n">Profit</th><th></th></tr></thead>
     <tbody>${done.map(r => { const p = profitOf(r); return `<tr>
       <td>${esc(r.gameDate)}</td><td>${esc(r.contest)}<small> ${esc(KIND[r.type] || "")}, ${esc(FORMAT[r.format || "gpp"])}</small></td><td class="n">${r.entries} × ${money(r.fee)}</td>
-      <td class="n">${f1(r.proj)}</td><td class="n">${isFinite(r.score) ? f1(r.score) : ""}</td><td class="n">${Number(r.cashLine) > 0 ? f1(Number(r.cashLine)) : ""}</td>
+      <td class="n">${isFinite(r.proj) && r.proj > 0 ? f1(r.proj) : ""}</td><td class="n">${isFinite(r.score) ? f1(r.score) : ""}</td><td class="n">${Number(r.cashLine) > 0 ? f1(Number(r.cashLine)) : r.opponent ? `<small>v ${esc(r.opponent)}</small>` : ""}</td>
+      <td class="n">${r.position ? ordinal(r.position) : ""}</td>
       <td class="n">${money(Number(r.won))}</td><td class="n ${p >= 0 ? "pos" : "neg"}">${money(p)}</td>
       <td><button class="btn quiet sm" data-act="reopen" data-rid="${r.id}">Edit</button></td></tr>`; }).join("")}</tbody></table></div>` : ""}
-  ${!list.length ? `<div class="empty small"><p>No entries yet. Build lineups for a contest, then press <b>I entered this</b> on the ones you play.</p></div>` : ""}
+  ${!list.length ? `<div class="empty small"><p>No entries yet. Upload your Draftstars history below, or press <b>I entered this</b> on lineups you play.</p></div>` : ""}
   <div class="io">
     <button class="btn" data-act="export">Export results (CSV)</button>
-    <label class="btn">Import results<input type="file" id="import" accept=".csv,text/csv" hidden></label>
-    <span class="hint">Results are saved in this browser. Export and import to move them between your phone and computer.</span>
+    <label class="btn primary">Import Draftstars history<input type="file" id="import" accept=".csv,text/csv" hidden></label>
+    <span class="hint">On Draftstars: Account, then History, then export to CSV, and upload it here (re-uploading only adds new entries). The same button also takes a Tip-Off export. Results are saved in this browser.</span>
   </div>`;
 }
 
@@ -169,4 +177,73 @@ function settleCard(r) {
     </div>
     <p class="hint">${auto != null ? `Tip-Off worked out a score of ${f1(auto)} from the stats. Leave Score blank to use it, or type Draftstars' figure.` : "The score fills in automatically once the game's stats are in (usually the next morning; cricket can take a day or two)."}</p>
   </article>`;
+}
+
+// ---------- Draftstars "history" export (Account > History > Export) ----------
+export const isDraftstarsHistory = (text) => /^\uFEFF?Sport,Date,Contest Name,Entry Fee,Points/i.test(text.trim());
+function splitCsv(text) {
+  const rows = []; let row = [], cur = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+    else if (ch === '"') q = true; else if (ch === ",") { row.push(cur); cur = ""; }
+    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && text[i + 1] === "\n") i++; row.push(cur); rows.push(row); row = []; cur = ""; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+export function fromDraftstarsHistory(text) {
+  const rows = splitCsv(text.replace(/^\uFEFF/, ""));
+  const head = rows.shift().map(h => h.trim().toLowerCase());
+  const col = (name) => head.indexOf(name);
+  const C = { sport: col("sport"), date: col("date"), name: col("contest name"), fee: col("entry fee"), pts: col("points"), pos: col("position"),
+              cash: col("winnings non ticket"), ticket: col("winnings ticket"), type: col("game type"), sub: col("game sub type"),
+              opp: col("h2h opponent"), entry: col("entry id"), contest: col("contest id") };
+  const out = [], skipped = { rapid: 0, free: 0, other: 0 };
+  for (const r of rows) {
+    const g = (k) => (C[k] >= 0 ? (r[C[k]] || "").trim() : "");
+    if (!g("sport") && !g("contest name") && !g("name")) continue;
+    const sportRaw = g("sport").toUpperCase(), name = g("name").replace(/\s+/g, " "), fee = Number(g("fee")) || 0;
+    const won = (Number(g("cash")) || 0) + (Number(g("ticket")) || 0);
+    if (/rapid/i.test(g("type"))) { skipped.rapid++; continue; }
+    if (fee === 0 && won === 0) { skipped.free++; continue; }
+    const sport = sportRaw === "NBA" ? "nba" : /CRICKET|BBL|T20/.test(sportRaw) ? "cricket" : null;
+    if (!sport) { skipped.other++; continue; }
+    const m = g("date").match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);    // d/m/yyyy h:mm, Sydney time
+    const iso = m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : "";
+    const created = m ? Date.parse(`${iso}T${m[4].padStart(2, "0")}:${m[5]}:00+11:00`) : Date.now();
+    const sub = g("sub"), lname = name.toLowerCase();
+    const format = /h2h/i.test(sub) || /\bh2h\b/.test(lname) ? "h2h" : /double up|triple up|50.?50/.test(lname) ? "double"
+      : /\b6-(player|man)\b/.test(lname) ? "small" : "gpp";
+    const type = sport === "cricket" ? "cricket" : /\s(v|vs)\s/i.test(name) ? "single" : "classic";
+    out.push({ id: "ds-" + g("entry"), source: "draftstars", created, gameDate: iso, sport, type, format, contest: name,
+      fee, entries: 1, proj: null, sd: null, chanceAtEntry: null, cashLineAtEntry: null, actual: null,
+      dsScore: g("pts") === "" ? null : Number(g("pts")), cashLine: null, won, position: g("pos") ? Number(g("pos")) : null,
+      opponent: g("opp") || null, contestCode: g("contest") || null, players: [] });
+  }
+  return { records: out, skipped };
+}
+
+// Add Draftstars rows: skip ones already imported, and fill in matching "I entered this" entries instead of duplicating them
+const normName = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9$]+/g, " ").trim();
+export function mergeDraftstars(list, records) {
+  const have = new Set(list.map(r => r.id).concat(list.flatMap(r => r.dsEntryIds || [])));
+  let added = 0, linked = 0, dupes = 0;
+  for (const d of records) {
+    if (have.has(d.id)) { dupes++; continue; }
+    const day = Date.parse(d.gameDate + "T00:00:00Z");
+    const mine = list.find(r => r.source !== "draftstars" && r.players?.length && normName(r.contest) === normName(d.contest) &&
+      Math.abs(Date.parse(r.gameDate + "T00:00:00Z") - day) <= 86400000 && (r.dsEntryIds || []).length < (r.entries || 1));
+    if (mine) {
+      mine.dsEntryIds = [...(mine.dsEntryIds || []), d.id];
+      const n = mine.dsEntryIds.length;
+      mine.won = (n === 1 ? 0 : Number(mine.won) || 0) + d.won;
+      mine.dsScore = d.dsScore; mine.position = d.position; mine.opponent = d.opponent || mine.opponent;
+      if (n === 1) mine.format = mine.format || d.format;
+      linked++;
+    } else { list.push(d); added++; }
+    have.add(d.id);
+  }
+  return { added, linked, dupes };
 }

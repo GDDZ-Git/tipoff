@@ -9,7 +9,8 @@ import { CRICKET_DATA_URL, buildCricketHistory, trainCricket, projectCricket, no
 import { cricketShort, cricketRundown, cricketFactors } from "./cricket-explain.js";
 import { actualNba } from "./core.js";
 import { actualCricket } from "./cricket.js";
-import { loadResults, saveResults, lineupOutlook, learnedCashLine, learnedOpponent, renderResults, settled, toCSV, fromCSV } from "./results.js";
+import { loadResults, saveResults, lineupOutlook, learnedCashLine, learnedOpponent, renderResults, settled, toCSV, fromCSV,
+         isDraftstarsHistory, fromDraftstarsHistory, mergeDraftstars } from "./results.js";
 
 const $ = (s) => document.querySelector(s);
 const STORE = "tipoff.contests.v1";
@@ -448,11 +449,24 @@ document.addEventListener("change", async (e) => {
   if (e.target.id === "import") {
     const f = e.target.files[0]; if (!f) return;
     try {
-      const incoming = fromCSV(await f.text()); const have = new Set(S.results.map(r => r.id));
-      const added = incoming.filter(r => !have.has(r.id));
-      S.results = [...S.results, ...added]; saveResults(S.results); render();
-      alertBox(`Imported ${added.length} entr${added.length === 1 ? "y" : "ies"}${incoming.length - added.length ? ` (${incoming.length - added.length} already here)` : ""}.`);
+      const text = await f.text();
+      if (isDraftstarsHistory(text)) {
+        const { records, skipped } = fromDraftstarsHistory(text);
+        const r = mergeDraftstars(S.results, records);
+        saveResults(S.results); S.view = "results"; render();
+        const bits = [`${r.added} new entr${r.added === 1 ? "y" : "ies"}`];
+        if (r.linked) bits.push(`${r.linked} matched to lineups you logged`);
+        if (r.dupes) bits.push(`${r.dupes} already here`);
+        const sk = skipped.rapid + skipped.free + skipped.other;
+        alertBox(`Draftstars history: ${bits.join(", ")}.${sk ? ` Skipped ${sk} (Rapid Fire, free or other sports).` : ""}`);
+      } else {
+        const incoming = fromCSV(text); const have = new Set(S.results.map(r => r.id));
+        const added = incoming.filter(r => !have.has(r.id));
+        S.results = [...S.results, ...added]; saveResults(S.results); render();
+        alertBox(`Imported ${added.length} entr${added.length === 1 ? "y" : "ies"}${incoming.length - added.length ? ` (${incoming.length - added.length} already here)` : ""}.`);
+      }
     } catch (err) { alertBox(err.message); }
+    e.target.value = "";
   }
 });
 function alertBox(msg) { const el = document.createElement("div"); el.className = "toast"; el.textContent = msg; document.body.appendChild(el); setTimeout(() => el.remove(), 3500); }

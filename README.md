@@ -45,6 +45,7 @@ Each lineup also shows its chance of beating a single opponent. **Typical 1v1 op
 - On any lineup, press **I entered this**, then choose the format (Tournament, Double Up / 50-50, or 1v1) and add the entry fee and number of entries. For 1v1s, enter your opponent's score when you settle.
 - Open **Results** in the sidebar. Once the stats are in (NBA usually next morning, cricket within a day or two), Tip-Off works out the score. Add what you won (0 if nothing) and the cash line, then press Save.
 - Results shows your cash rate, profit, return on entry fees, average score versus the cash line, a running profit chart, and a breakdown by contest type.
+- **Import your Draftstars history:** on Draftstars go to Account → History, export to CSV, and upload it with **Import Draftstars history** on the Results page. Every paid salary-cap entry comes in with its score, finishing position, winnings and 1v1 opponent. Rapid Fire and free entries are skipped, re-uploading only adds new entries, and entries you logged with "I entered this" are matched rather than duplicated.
 - Results are stored in your browser. Use **Export results** and **Import results** to back them up or move them between phone and computer.
 
 ## NBA contest types
