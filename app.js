@@ -50,7 +50,7 @@ function setStatus(text, kind = "busy") { const el = $("#status"); el.textConten
 function save() {
   try {
     localStorage.setItem(STORE, JSON.stringify(S.contests.map(c => ({
-      id: c.id, label: c.label, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, allowed: c.allowed, cashLine: c.cashLine, oppScore: c.oppScore,
+      id: c.id, label: c.label, customLabel: c.customLabel, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, allowed: c.allowed, cashLine: c.cashLine, oppScore: c.oppScore,
       locked: c.locked, excluded: c.excluded, count: c.count, created: c.created }))));
   } catch { /* storage unavailable: the dashboard still works for this visit */ }
 }
@@ -112,16 +112,24 @@ async function makeContest(cfg) {
               minDiff: cfg.minDiff, locked: cfg.locked || [], excluded: cfg.excluded || [], count: cfg.count || 3,
               safeOnly: cfg.safeOnly !== false, allowed: cfg.allowed || [], cashLine: cfg.cashLine ?? null, oppScore: cfg.oppScore ?? null,
               ...slate };
-  c.label = cfg.label || prettyTitle(slate);
+  c.customLabel = cfg.customLabel === true ||
+    (cfg.customLabel === undefined && !!cfg.label && !isAutoLabel(cfg.label) && !slate.title && cfg.label !== prettyTitle(slate));  // older saves had no flag
+  c.label = c.customLabel ? cfg.label : prettyTitle(slate);
   solve(c);
   return c;
 }
 
 function prettyTitle(slate) {
-  if (slate.title) return slate.title.replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase()).replace(/^Nba/, "NBA").replace(/^Bbl/, "BBL").replace(/^Wbbl/, "WBBL").replace(/ V /g, " v ");
-  if (slate.type === "cricket") return "Cricket: " + slate.games.join(", ").replace(/@/g, " v ");
-  return (slate.type === "single" ? "Single game: " : "Full night: ") + slate.games.join(", ").replace(/@/g, " @ ");
+  if (slate.title) return slate.title.replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase())
+    .replace(/^Nba/, "NBA").replace(/^Bbl/, "BBL").replace(/^Wbbl/, "WBBL").replace(/ V /g, " v ").replace(/(\d)-Man\b/g, "$1-Man");
+  const g = slate.players[0]?.game;
+  const pair = g ? (g.homeUnknown ? `${g.away} v ${g.home}` : slate.type === "cricket" ? `${g.home} v ${g.away}` : `${g.away} @ ${g.home}`) : "";
+  if (slate.type === "cricket") return `BBL: ${pair}`;
+  if (slate.type === "single") return `NBA: ${pair}`;
+  return `NBA full night: ${slate.games.length} games`;
 }
+// Old automatic names ("Full night: DENVER NUGGETS @ ...") are rebuilt; names you typed are kept
+const isAutoLabel = (l) => !l || /^(Full night|Single game|Cricket): /.test(l);
 
 function solve(c) {
   if (c.type === "cricket") { const r = projectCricket(c.players, S.cric, S.cricModel, sydDate()); c.proj = r.players; c.cricMeta = r; }
@@ -140,11 +148,11 @@ async function build() {
     let text;
     if (mode === "paste") { text = $("#paste").value; if (!text.trim()) throw new Error("Paste the player list first."); }
     else { const file = $("#csv").files[0]; if (!file) throw new Error("Choose the Player CSV first."); text = await file.text(); }
-    const cfg = { input: { mode, text }, typeChoice: $("#ctype").value, minDiff: Number($("#mindiff").value), label: $("#cname").value.trim(),
+    const cfg = { input: { mode, text }, typeChoice: $("#ctype").value, minDiff: Number($("#mindiff").value), label: $("#cname").value.trim(), customLabel: !!$("#cname").value.trim(),
                   safeOnly: $("#safeonly").checked };
     const probe = prepareSlate(parseInput(cfg.input), cfg.typeChoice);
     const existing = S.contests.find(c => c.key === probe.key);      // same games + contest type: update it instead of duplicating
-    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, allowed: existing.allowed, count: existing.count, cashLine: existing.cashLine, oppScore: existing.oppScore, label: cfg.label || existing.label });
+    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, allowed: existing.allowed, count: existing.count, cashLine: existing.cashLine, oppScore: existing.oppScore, label: cfg.label || existing.label, customLabel: cfg.customLabel || existing.customLabel });
     const c = await makeContest(cfg);
     S.contests = existing ? S.contests.map(x => x.id === c.id ? c : x) : [c, ...S.contests];
     S.current = c.id; S.view = "contest";
@@ -165,7 +173,7 @@ function renderSidebar() {
   $("#contests").innerHTML = S.contests.length ? S.contests.map(c => `
     <button class="ctab" data-act="select" data-id="${c.id}" data-sport="${sportOf(c)}" aria-current="${S.view === "contest" && c.id === S.current}">
       <b>${esc(c.label)}</b>
-      <span>${KIND[c.type]}${c.lineups[0] ? `, top lineup ${f1(c.lineups[0].proj)}` : ""}</span>
+      <span>${{ classic: "Full night", single: "Single game", cricket: "Cricket" }[c.type]}${c.lineups[0] ? `, best ${f1(c.lineups[0].proj)}` : ""}</span>
     </button>`).join("") : `<p class="empty-list">Contests you add show up here.</p>`;
 }
 
@@ -403,7 +411,7 @@ document.addEventListener("click", async (e) => {
     }
     case "add":
       $("#error").textContent = ""; $("#ctype").value = "auto";
-      if (c && b.closest(".tools")) { $("#cname").value = c.label; $("#ctype").value = c.typeChoice; $("#mindiff").value = String(c.minDiff); }
+      if (c && b.closest(".tools")) { $("#cname").value = c.customLabel ? c.label : ""; $("#ctype").value = c.typeChoice; $("#mindiff").value = String(c.minDiff); }
       $("#add").showModal(); $("#paste").focus(); break;
     case "remove": S.contests = S.contests.filter(x => x !== c); S.current = S.contests[0]?.id ?? null; save(); render(); break;
     case "more": c.count += 3; solve(c); save(); render(); break;

@@ -114,13 +114,15 @@ export function parseCSV(text) {
     const team = g("team") ? normTeam(g("team")) : "";
     let game = parseGame(g("game"));
     if (!game && team && g("opponent")) {
-      const opp = g("opponent").replace(/^@\s*/, "");
-      game = /^@/.test(g("opponent")) ? { away: team, home: normTeam(opp) } : { away: normTeam(opp), home: team };
+      const raw = g("opponent").trim(), opp = normTeam(raw.replace(/^(@|vs\.?|v)\s*/i, ""));
+      if (/^@/.test(raw)) game = { away: team, home: opp };
+      else if (/^(vs\.?|v)\s/i.test(raw)) game = { away: opp, home: team };
+      else { const [a, b] = [team, opp].sort(); game = { away: a, home: b, homeUnknown: true }; }   // CSV doesn't say who's at home
     }
     if (!game) continue;
-    const status = g("status").toUpperCase();
+    const status = statusCodes(g("status"));
     players.push({ name, dsId: g("id") || undefined, positions: parsePositions(g("position")), game, team: team || undefined, status,
-                   out: OUT_CODES.includes(status) || /^OUT/.test(status), salary: num(g("salary")),
+                   out: /(^|\s)(O|OUT)(\s|$)/.test(status), salary: num(g("salary")),
                    dsAvg: num(g("avg")), dsForm: num(g("form")) });
   }
   const cricket = players.some(p => p.positions.includes("BAT") || p.positions.includes("BOW"));
@@ -181,4 +183,20 @@ export function textFromClipboardHtml(html) {
     } else lines.push(a.t);
   }
   return lines.join("\n");
+}
+
+// Draftstars' CSV writes statuses out in words ("Expected Starter", "Questionable"); turn them into the page's short codes.
+const STATUS_WORDS = [[/not playing|unavailable|suspended|ruled out|\bout\b|inactive/i, "O"], [/questionable/i, "Q"], [/doubtful/i, "D"],
+  [/game.?time/i, "GTD"], [/day.?to.?day/i, "DTD"], [/probable/i, "P"], [/injur/i, "INJ"], [/expected starter|expected to start/i, "ES"],
+  [/^(confirmed )?starter$|starting|\bstarter\b/i, "S"], [/^(playing|in|named|selected)$/i, "IN"]];
+export function statusCodes(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (/^[A-Z]{1,3}( [A-Z]{1,3})*$/.test(s.toUpperCase()) && s.length <= 7 && !/^out$/i.test(s)) return s.toUpperCase();   // already codes
+  const codes = [];
+  for (const part of s.split(/[,;/|]+/)) {
+    for (const [re, code] of STATUS_WORDS) if (re.test(part.trim())) { if (!codes.includes(code)) codes.push(code); if (code === "ES") break; }
+  }
+  if (codes.includes("ES") && codes.includes("S")) codes.splice(codes.indexOf("S"), 1);
+  return codes.join(" ");
 }

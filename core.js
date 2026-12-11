@@ -286,7 +286,23 @@ export function normName(s) {
 }
 export const TEAM_ALIASES = { GSW: "GS", NYK: "NY", SAS: "SA", NOP: "NO", NOR: "NO", UTA: "UTAH", WAS: "WSH",
   PHO: "PHX", BRK: "BKN", CHO: "CHA" };
-export const normTeam = (t) => { t = String(t || "").trim().toUpperCase(); return TEAM_ALIASES[t] || t; };
+// Full names (Draftstars' Player CSV uses these) -> ESPN codes; also matches on nickname alone ("Nuggets")
+const NBA_NAMES = { "ATLANTA HAWKS": "ATL", "BOSTON CELTICS": "BOS", "BROOKLYN NETS": "BKN", "CHARLOTTE HORNETS": "CHA",
+  "CHICAGO BULLS": "CHI", "CLEVELAND CAVALIERS": "CLE", "DALLAS MAVERICKS": "DAL", "DENVER NUGGETS": "DEN", "DETROIT PISTONS": "DET",
+  "GOLDEN STATE WARRIORS": "GS", "HOUSTON ROCKETS": "HOU", "INDIANA PACERS": "IND", "LA CLIPPERS": "LAC", "LOS ANGELES CLIPPERS": "LAC",
+  "LOS ANGELES LAKERS": "LAL", "LA LAKERS": "LAL", "MEMPHIS GRIZZLIES": "MEM", "MIAMI HEAT": "MIA", "MILWAUKEE BUCKS": "MIL",
+  "MINNESOTA TIMBERWOLVES": "MIN", "NEW ORLEANS PELICANS": "NO", "NEW YORK KNICKS": "NY", "OKLAHOMA CITY THUNDER": "OKC",
+  "ORLANDO MAGIC": "ORL", "PHILADELPHIA 76ERS": "PHI", "PHOENIX SUNS": "PHX", "PORTLAND TRAIL BLAZERS": "POR",
+  "SACRAMENTO KINGS": "SAC", "SAN ANTONIO SPURS": "SA", "TORONTO RAPTORS": "TOR", "UTAH JAZZ": "UTAH", "WASHINGTON WIZARDS": "WSH" };
+const NBA_NICK = Object.fromEntries(Object.entries(NBA_NAMES).map(([n, c]) => [n.split(" ").slice(-1)[0], c]));
+NBA_NICK.BLAZERS = "POR"; NBA_NICK["76ERS"] = "PHI";
+export const normTeam = (t) => {
+  t = String(t || "").trim().toUpperCase().replace(/\s+/g, " ");
+  if (TEAM_ALIASES[t]) return TEAM_ALIASES[t];
+  if (NBA_NAMES[t]) return NBA_NAMES[t];
+  if (t.includes(" ") && NBA_NICK[t.split(" ").slice(-1)[0]]) return NBA_NICK[t.split(" ").slice(-1)[0]];
+  return NBA_NICK[t] || t;
+};
 
 // Project tonight's slate. slate players: {name, positions, salary, status, game:{away, home}, team?, dsAvg?, dsForm?}
 export function projectSlate(slatePlayers, hist, model, todayStr) {
@@ -338,7 +354,7 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
       f = makeFeatureRow({
         snap, team: team ? hist.teams.get(team)?.snapshot(day) : null, opp: opp ? hist.teams.get(opp)?.snapshot(day) : null,
         league: hist.league[seasonNow], prevAvg: hist.prevSeason.get(pid + "|" + seasonNow),
-        pos: p.pos, home: team ? (team === sp.game.home ? 1 : 0) : null, starter,
+        pos: p.pos, home: team && !sp.game.homeUnknown ? (team === sp.game.home ? 1 : 0) : null, starter,
         missing: team ? (missing.get(team) || 0) : 0,
       });
       proj = model.predict(f.x);

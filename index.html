@@ -64,7 +64,7 @@
   .ctab::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--sport); grid-row: span 2; }
   .ctab:hover { background: rgba(255, 255, 255, .7); }
   .ctab[aria-current=true] { background: var(--surface); box-shadow: var(--shadow); }
-  .ctab b { font-weight: 600; font-size: 14.5px; line-height: 1.3; }
+  .ctab b { font-weight: 600; font-size: 14.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .ctab span { color: var(--muted); font-size: 12.5px; }
   .ctab.results { background: var(--g1); color: #fff; box-shadow: 0 10px 24px -14px rgba(33, 194, 148, .9); margin-bottom: 10px; }
   .ctab.results::before { background: rgba(255, 255, 255, .9); }

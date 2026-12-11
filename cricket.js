@@ -12,7 +12,12 @@ export const BBL_TEAMS = {
 };
 const TEAM_ALIAS = { ADL: "ADS", STR: "ADS", BRI: "BRH", HEA: "BRH", HOB: "HBH", HUR: "HBH", REN: "MLR", MRE: "MLR",
   STA: "MLS", MST: "MLS", PS: "PER", SCO: "PER", SIX: "SYS", SS: "SYS", THU: "SYT", ST: "SYT" };
-export const normCricTeam = (t) => { t = String(t || "").trim().toUpperCase(); return TEAM_ALIAS[t] || t; };
+export const normCricTeam = (t) => {
+  t = String(t || "").trim().toUpperCase();
+  if (TEAM_ALIAS[t]) return TEAM_ALIAS[t];
+  const full = Object.entries(BBL_TEAMS).find(([, [n]]) => n.toUpperCase() === t || n.toUpperCase().split(" ").slice(-1)[0] === t.split(" ").slice(-1)[0]);
+  return full ? full[0] : t;
+};
 
 const VENUE_ALIAS = [["docklands", "marvel stadium"], ["optus stadium", "perth stadium"], ["gabba", "brisbane cricket ground"],
   ["woolloongabba", "brisbane cricket ground"], ["blundstone", "bellerive oval"], ["ninja stadium", "bellerive oval"],
