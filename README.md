@@ -36,9 +36,13 @@ Paste any Draftstars cricket contest exactly like an NBA one. Tip-Off recognises
 - Lineups are the highest-projected ones from **safe players only**. Tested on 171 past NBA nights, deliberately picking "steadier" players didn't raise the cash rate, but cost about 2 points on average. The real risk to a cash is a player who doesn't play, and Safe picks handles that.
 - The chance-to-cash figures allow for lineups landing about 1.5% below projection on average and scores spreading about 12% wider than predicted (both measured on past NBA nights; cricket gets a wider margin).
 
+## 1v1 (head-to-head) chance
+
+Each lineup also shows its chance of beating a single opponent. **Typical 1v1 opponent** starts as a cautious estimate a little below the cash line. Once you've logged 1v1s, with the opponent's score entered as the line to beat, it switches to your real opponents' median. The calculation allows for both of you sharing players (most in single games). You need about 56% to break even, because Draftstars keeps roughly 10% of a 1v1 pot.
+
 ## Results tracker
 
-- On any lineup, press **I entered this**, then add the entry fee and number of entries.
+- On any lineup, press **I entered this**, then choose the format (Tournament, Double Up / 50-50, or 1v1) and add the entry fee and number of entries. For 1v1s, enter your opponent's score when you settle.
 - Open **Results** in the sidebar. Once the stats are in (NBA usually next morning, cricket within a day or two), Tip-Off works out the score. Add what you won (0 if nothing) and the cash line, then press Save.
 - Results shows your cash rate, profit, return on entry fees, average score versus the cash line, a running profit chart, and a breakdown by contest type.
 - Results are stored in your browser. Use **Export results** and **Import results** to back them up or move them between phone and computer.

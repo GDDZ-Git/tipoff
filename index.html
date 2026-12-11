@@ -96,9 +96,14 @@
   .notice.safe { background: var(--mint-tint); color: #145a46; }
   .notice.safe b { color: #0c3f31; }
 
+  .chips2 { display: flex; gap: 6px; flex-wrap: nowrap; }
+  .outlook { flex-wrap: wrap; row-gap: 6px; }
+  .outlook .range { white-space: nowrap; margin-left: auto; }
+  .cashline + .cashline { margin-top: 8px; }
   .cashline { margin-top: 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
   .cashline label { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--ink); font-size: 14px; }
   .cashline input { width: 100px; padding: 7px 12px; border-radius: 999px; }
+  .cashline label { min-width: 290px; justify-content: space-between; }
 
   .lineups { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 22px; margin-top: 6px; }
   .lineup { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; border: 1px solid var(--line-soft); }
@@ -323,6 +328,12 @@
   <p class="dsub">It goes into Results. Once the game's stats are in, Tip-Off works out the score. You add what you won and the score needed to cash.</p>
   <div class="opts">
     <label>Contest<input type="text" id="e-contest"></label>
+    <label>Format
+      <select id="e-format">
+        <option value="gpp">Tournament (top ~20% paid)</option>
+        <option value="double">Double Up / 50-50</option>
+        <option value="h2h">1v1 (head-to-head)</option>
+      </select></label>
     <label>Entry fee ($)<input type="number" id="e-fee" min="0" step="0.5" inputmode="decimal" placeholder="e.g. 10"></label>
     <label>Number of entries<input type="number" id="e-n" min="1" step="1" value="1" inputmode="numeric"></label>
   </div>

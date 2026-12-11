@@ -9,7 +9,7 @@ import { CRICKET_DATA_URL, buildCricketHistory, trainCricket, projectCricket, no
 import { cricketShort, cricketRundown, cricketFactors } from "./cricket-explain.js";
 import { actualNba } from "./core.js";
 import { actualCricket } from "./cricket.js";
-import { loadResults, saveResults, lineupOutlook, learnedCashLine, renderResults, settled, toCSV, fromCSV } from "./results.js";
+import { loadResults, saveResults, lineupOutlook, learnedCashLine, learnedOpponent, renderResults, settled, toCSV, fromCSV } from "./results.js";
 
 const $ = (s) => document.querySelector(s);
 const STORE = "tipoff.contests.v1";
@@ -50,7 +50,7 @@ function setStatus(text, kind = "busy") { const el = $("#status"); el.textConten
 function save() {
   try {
     localStorage.setItem(STORE, JSON.stringify(S.contests.map(c => ({
-      id: c.id, label: c.label, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, allowed: c.allowed, cashLine: c.cashLine,
+      id: c.id, label: c.label, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, allowed: c.allowed, cashLine: c.cashLine, oppScore: c.oppScore,
       locked: c.locked, excluded: c.excluded, count: c.count, created: c.created }))));
   } catch { /* storage unavailable: the dashboard still works for this visit */ }
 }
@@ -110,7 +110,7 @@ async function makeContest(cfg) {
   }
   const c = { id: cfg.id || String(Date.now()), created: cfg.created || Date.now(), input: cfg.input, typeChoice: cfg.typeChoice,
               minDiff: cfg.minDiff, locked: cfg.locked || [], excluded: cfg.excluded || [], count: cfg.count || 3,
-              safeOnly: cfg.safeOnly !== false, allowed: cfg.allowed || [], cashLine: cfg.cashLine ?? null,
+              safeOnly: cfg.safeOnly !== false, allowed: cfg.allowed || [], cashLine: cfg.cashLine ?? null, oppScore: cfg.oppScore ?? null,
               ...slate };
   c.label = cfg.label || prettyTitle(slate);
   solve(c);
@@ -144,7 +144,7 @@ async function build() {
                   safeOnly: $("#safeonly").checked };
     const probe = prepareSlate(parseInput(cfg.input), cfg.typeChoice);
     const existing = S.contests.find(c => c.key === probe.key);      // same games + contest type: update it instead of duplicating
-    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, allowed: existing.allowed, count: existing.count, cashLine: existing.cashLine, label: cfg.label || existing.label });
+    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, allowed: existing.allowed, count: existing.count, cashLine: existing.cashLine, oppScore: existing.oppScore, label: cfg.label || existing.label });
     const c = await makeContest(cfg);
     S.contests = existing ? S.contests.map(x => x.id === c.id ? c : x) : [c, ...S.contests];
     S.current = c.id; S.view = "contest";
@@ -249,20 +249,37 @@ function cashLineOf(c) {
   const l = learnedCashLine(S.results, sportOf(c), c.type, c.label);
   return l ? { value: l.value, basis: l.basis, n: l.n } : null;
 }
+function oppOf(c) {
+  if (c.oppScore > 0) return { value: c.oppScore, basis: "yours" };
+  const l = learnedOpponent(S.results, c.type);
+  if (l) return { value: l.value, basis: "logged", n: l.n };
+  const cl = cashLineOf(c), L = c.lineups[0];
+  if (!cl || !L) return null;
+  // No 1v1s logged yet: assume a strong opponent, only a little below the top-20% cash line (deliberately cautious)
+  const sd = lineupOutlook(L, sportOf(c), c.type).sd;
+  return { value: Math.round((cl.value - 0.25 * sd) * 2) / 2, basis: "estimated" };
+}
 function cashLineField(c) {
-  const cl = cashLineOf(c);
+  const cl = cashLineOf(c), op = oppOf(c);
   const hint = !cl ? "Enter the lowest score that got paid in this kind of contest to see each lineup's chance of cashing."
     : cl.basis === "yours" ? "Each lineup shows its chance of beating this score."
     : `Typical for ${cl.basis}, from ${cl.n} contest${cl.n > 1 ? "s" : ""} you've logged. Change it if you know better.`;
+  const ohint = !op ? "Your typical 1v1 opponent's score. Leave it blank and Tip-Off estimates it from the cash line."
+    : op.basis === "yours" ? "Each lineup shows its chance of beating a 1v1 opponent who scores about this."
+    : op.basis === "logged" ? `From the ${op.n} 1v1${op.n > 1 ? "s" : ""} you've logged.`
+    : "Estimated from the cash line until you log some 1v1s.";
   return `<div class="cashline"><label>Score needed to cash <input type="number" inputmode="decimal" step="0.5" id="cashline" value="${cl ? Math.round(cl.value * 10) / 10 : ""}" placeholder="e.g. 290"></label>
-    <span>${hint}</span></div>`;
+    <span>${hint}</span></div>
+    <div class="cashline"><label>Typical 1v1 opponent <input type="number" inputmode="decimal" step="0.5" id="oppscore" value="${op ? Math.round(op.value * 10) / 10 : ""}" placeholder="e.g. 270"></label>
+    <span>${ohint}</span></div>`;
 }
 
 function lineupCard(c, L, k) {
   const cap = RULES[c.type].cap;
-  const o = lineupOutlook(L, sportOf(c));
-  const cl = cashLineOf(c);
+  const o = lineupOutlook(L, sportOf(c), c.type);
+  const cl = cashLineOf(c), op = oppOf(c);
   const ch = cl ? o.chance(cl.value) : null;
+  const hh = op ? o.h2h(op.value) : null;
   const entered = S.results.some(r => r.contestId === c.id && r.key === L.names.join("|"));
   return `<article class="lineup g${k % 3}">
     <div class="board">
@@ -271,8 +288,11 @@ function lineupCard(c, L, k) {
     </div>
     <div class="cap" title="Salary used"><i style="width:${Math.min(100, L.salary / cap * 100)}%"></i></div>
     <div class="outlook">
-      ${ch != null ? `<span class="chance ${ch >= 0.7 ? "good" : ch >= 0.5 ? "ok" : "low"}"><b>${Math.round(ch * 100)}%</b> chance to cash</span>` : ""}
-      <span class="range">Likely range ${Math.round(o.low)}–${Math.round(o.high)}</span>
+      <span class="chips2">
+        ${ch != null ? `<span class="chance ${ch >= 0.7 ? "good" : ch >= 0.5 ? "ok" : "low"}" title="Chance of beating the cash line in the full contest">Tournament <b>${Math.round(ch * 100)}%</b></span>` : ""}
+        ${hh != null ? `<span class="chance ${hh >= 0.6 ? "good" : hh >= 0.556 ? "ok" : "low"}" title="Chance of beating a typical 1v1 opponent. Break-even is about 56%.">1v1 <b>${Math.round(hh * 100)}%</b></span>` : ""}
+      </span>
+      <span class="range">Likely ${Math.round(o.low)}–${Math.round(o.high)}</span>
     </div>
     ${L.players.map(p => `
       <button class="prow ${p.slot === "CAPTAIN" ? "captain" : ""}" data-act="player" data-name="${esc(p.name)}" data-lineup="${k}">
@@ -413,9 +433,9 @@ document.addEventListener("change", (e) => {
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePlayer(); });
 document.addEventListener("change", async (e) => {
-  if (e.target.id === "cashline") {
+  if (e.target.id === "cashline" || e.target.id === "oppscore") {
     const c = S.contests.find(x => x.id === S.current); if (!c) return;
-    const v = Number(e.target.value); c.cashLine = v > 0 ? v : null; save(); renderMain();
+    const v = Number(e.target.value); c[e.target.id === "cashline" ? "cashLine" : "oppScore"] = v > 0 ? v : null; save(); renderMain();
   }
   if (e.target.id === "import") {
     const f = e.target.files[0]; if (!f) return;
@@ -434,18 +454,20 @@ let enterCtx = null;
 function openEnter(c, k) {
   enterCtx = { c, k };
   $("#e-contest").value = c.label; $("#e-fee").value = $("#e-fee").value || ""; $("#e-n").value = "1"; $("#e-error").textContent = "";
+  $("#e-format").value = /1v1|h2h|head/i.test(c.label) ? "h2h" : /double|triple|50.?50/i.test(c.label) ? "double" : "gpp";
   $("#enterdlg").showModal(); $("#e-fee").focus();
 }
 $("#e-save").addEventListener("click", () => {
   const { c, k } = enterCtx, L = c.lineups[k];
   const fee = Number($("#e-fee").value), n = Math.max(1, Math.round(Number($("#e-n").value) || 1));
   if (!(fee >= 0) || $("#e-fee").value === "") { $("#e-error").textContent = "Enter the entry fee (0 for a free contest)."; return; }
-  const o = lineupOutlook(L, sportOf(c)), cl = cashLineOf(c);
+  const o = lineupOutlook(L, sportOf(c), c.type), cl = cashLineOf(c), op = oppOf(c), format = $("#e-format").value;
   S.results.push({
     id: String(Date.now()) + Math.random().toString(36).slice(2, 6), created: Date.now(), contestId: c.id, key: L.names.join("|"),
-    gameDate: sportOf(c) === "cricket" ? sydDate() : nyDate(), sport: sportOf(c), type: c.type, contest: $("#e-contest").value.trim() || c.label,
+    gameDate: sportOf(c) === "cricket" ? sydDate() : nyDate(), sport: sportOf(c), type: c.type, format, contest: $("#e-contest").value.trim() || c.label,
     fee, entries: n, proj: Math.round(L.proj * 10) / 10, sd: Math.round(o.sd * 10) / 10,
-    chanceAtEntry: cl ? Math.round(o.chance(cl.value) * 1000) / 1000 : null, cashLineAtEntry: cl ? cl.value : null,
+    chanceAtEntry: format === "h2h" ? (op ? Math.round(o.h2h(op.value) * 1000) / 1000 : null) : (cl ? Math.round(o.chance(cl.value) * 1000) / 1000 : null),
+    cashLineAtEntry: format === "h2h" ? (op ? op.value : null) : (cl ? cl.value : null),
     actual: null, dsScore: null, cashLine: null, won: null,
     players: L.players.map(p => ({ name: p.name, slot: p.slot, pid: p.pid ?? null, id: p.id ?? null, proj: Math.round(p.proj * 10) / 10, salary: p.salary })),
   });
