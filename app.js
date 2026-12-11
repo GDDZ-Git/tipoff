@@ -263,7 +263,7 @@ function lineupCard(c, L, k) {
   const cl = cashLineOf(c);
   const ch = cl ? o.chance(cl.value) : null;
   const entered = S.results.some(r => r.contestId === c.id && r.key === L.names.join("|"));
-  return `<article class="lineup">
+  return `<article class="lineup g${k % 3}">
     <div class="board">
       <span class="which">Lineup ${k + 1}<small>${money(L.salary)} of ${money(cap)}</small></span>
       <span class="score">${f1(L.proj)}<small>projected points</small></span>
