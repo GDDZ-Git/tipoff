@@ -105,6 +105,24 @@
   .cashline input { width: 100px; padding: 7px 12px; border-radius: 999px; }
   .cashline label { min-width: 290px; justify-content: space-between; }
 
+  .plan { background: var(--band); border-radius: var(--radius); padding: 18px 22px; margin: 0 0 22px; max-width: 900px; }
+  .plan h2 { font-size: 17px; font-weight: 700; margin: 0; letter-spacing: -.01em; }
+  .plan .phead { display: flex; align-items: center; gap: 10px 20px; flex-wrap: wrap; }
+  .plan .phead h2 { margin-right: auto; }
+  .plan label { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+  .plan input { width: 70px; border: 1.5px solid var(--line); border-radius: 10px; padding: 6px 10px; font: inherit; background: var(--surface); }
+  .plan .dollar { position: relative; } .plan .dollar::before { content: "$"; position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+  .plan .dollar input { padding-left: 20px; }
+  .prows { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 6px; }
+  .prows li { display: grid; grid-template-columns: 1fr 64px 110px; align-items: center; gap: 12px; background: var(--surface); border-radius: 12px; padding: 9px 14px; }
+  .prows li.skip { opacity: .6; }
+  .prows .pl { font-weight: 600; }
+  .prows .pp { text-align: center; font-weight: 700; border-radius: 999px; padding: 2px 0; font-size: 13.5px; }
+  .prows .pp.good { background: var(--lime); } .prows .pp.ok { background: var(--peach); } .prows .pp.low { background: #ffd9e6; }
+  .prows .pn { text-align: right; font-weight: 600; }
+  .plan .pnote { margin: 12px 0 0; font-size: 13.5px; color: var(--muted); max-width: 70ch; }
+  .board .which .best { display: inline-block; font-style: normal; font-size: 11.5px; font-weight: 700; background: rgba(255, 255, 255, .25); padding: 2px 9px; border-radius: 999px; margin-left: 8px; vertical-align: 2px; }
+  .planned { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--ink); background: var(--lime); padding: 6px 12px; border-radius: 999px; }
   .lineups { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 22px; margin-top: 6px; }
   .lineup { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; border: 1px solid var(--line-soft); }
   .board { display: flex; justify-content: space-between; align-items: flex-end; padding: 20px 20px 14px; color: #fff; background: var(--g0); }

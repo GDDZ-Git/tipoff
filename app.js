@@ -51,7 +51,7 @@ function setStatus(text, kind = "busy") { const el = $("#status"); el.textConten
 function save() {
   try {
     localStorage.setItem(STORE, JSON.stringify(S.contests.map(c => ({
-      id: c.id, label: c.label, customLabel: c.customLabel, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, allowed: c.allowed, cashLine: c.cashLine, oppScore: c.oppScore,
+      id: c.id, label: c.label, customLabel: c.customLabel, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, allowed: c.allowed, cashLine: c.cashLine, oppScore: c.oppScore, h2hCount: c.h2hCount, h2hStake: c.h2hStake,
       locked: c.locked, excluded: c.excluded, count: c.count, created: c.created }))));
   } catch { /* storage unavailable: the dashboard still works for this visit */ }
 }
@@ -111,7 +111,7 @@ async function makeContest(cfg) {
   }
   const c = { id: cfg.id || String(Date.now()), created: cfg.created || Date.now(), input: cfg.input, typeChoice: cfg.typeChoice,
               minDiff: cfg.minDiff, locked: cfg.locked || [], excluded: cfg.excluded || [], count: cfg.count || 3,
-              safeOnly: cfg.safeOnly !== false, allowed: cfg.allowed || [], cashLine: cfg.cashLine ?? null, oppScore: cfg.oppScore ?? null,
+              safeOnly: cfg.safeOnly !== false, allowed: cfg.allowed || [], cashLine: cfg.cashLine ?? null, oppScore: cfg.oppScore ?? null, h2hCount: cfg.h2hCount ?? 4, h2hStake: cfg.h2hStake ?? 2,
               ...slate };
   c.customLabel = cfg.customLabel === true ||
     (cfg.customLabel === undefined && !!cfg.label && !isAutoLabel(cfg.label) && !slate.title && cfg.label !== prettyTitle(slate));  // older saves had no flag
@@ -153,7 +153,7 @@ async function build() {
                   safeOnly: $("#safeonly").checked };
     const probe = prepareSlate(parseInput(cfg.input), cfg.typeChoice);
     const existing = S.contests.find(c => c.key === probe.key);      // same games + contest type: update it instead of duplicating
-    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, allowed: existing.allowed, count: existing.count, cashLine: existing.cashLine, oppScore: existing.oppScore, label: cfg.label || existing.label, customLabel: cfg.customLabel || existing.customLabel });
+    if (existing) Object.assign(cfg, { id: existing.id, locked: existing.locked, excluded: existing.excluded, allowed: existing.allowed, count: existing.count, cashLine: existing.cashLine, oppScore: existing.oppScore, h2hCount: existing.h2hCount, h2hStake: existing.h2hStake, label: cfg.label || existing.label, customLabel: cfg.customLabel || existing.customLabel });
     const c = await makeContest(cfg);
     S.contests = existing ? S.contests.map(x => x.id === c.id ? c : x) : [c, ...S.contests];
     S.current = c.id; S.view = "contest";
@@ -207,6 +207,7 @@ function renderMain() {
     return;
   }
   const rules = RULES[c.type];
+  const plan = h2hPlan(c);
   const inCount = new Map();
   c.lineups.forEach(L => L.names.forEach(n => inCount.set(n, (inCount.get(n) || 0) + 1)));
   m.dataset.sport = sportOf(c);
@@ -220,6 +221,7 @@ function renderMain() {
         ${cashLineField(c)}</div>
       <div class="tools">
         <button class="btn safe-toggle" data-act="safe" aria-pressed="${c.safeOnly}">${c.safeOnly ? "Safe picks only: on" : "Safe picks only: off"}</button>
+        <button class="btn" data-act="order">${lineupOrder === "h2h" ? "Order: best 1v1 first" : "Order: projected points"}</button>
         <button class="btn" data-act="copy">Copy lineups</button>
         <button class="btn" data-act="add">Update player list</button>
         <button class="btn quiet" data-act="remove">Remove</button>
@@ -227,7 +229,8 @@ function renderMain() {
     </div>
     ${safeNotice(c)}
     ${c.type === "cricket" ? cricketNotice(c) : ""}
-    <div class="lineups">${c.lineups.length ? c.lineups.map((L, k) => lineupCard(c, L, k)).join("") :
+    ${c.lineups.length ? h2hPanel(c, plan) : ""}
+    <div class="lineups">${c.lineups.length ? (lineupOrder === "h2h" && plan ? plan.rows.map(r => r.k) : c.lineups.map((_, k) => k)).map(k => lineupCard(c, c.lineups[k], k, plan)).join("") :
       `<p>No valid lineup. Check the contest type, and that enough players aren't locked out.</p>`}</div>
     <div class="more">
       <button class="btn sport" data-act="more">Give me 3 more</button>
@@ -283,23 +286,80 @@ function cashLineField(c) {
     <span>${ohint}</span></div>`;
 }
 
-function lineupCard(c, L, k) {
+// ---------- 1v1 plan ----------
+// Draftstars pays $3.80 on a $2 1v1, so you need about 53% to break even. Only lineups at 60%+ get entries,
+// which leaves room for the model being a bit optimistic.
+const H2H_PAYOUT = 1.9, H2H_EVEN = 1 / H2H_PAYOUT, H2H_MIN = 0.6;
+const ORDER_KEY = "tipoff.order";
+let lineupOrder = (() => { try { return localStorage.getItem(ORDER_KEY) || "h2h"; } catch { return "h2h"; } })();
+
+function h2hPlan(c) {
+  const op = oppOf(c);
+  if (!op || !c.lineups.length) return null;
+  const rows = c.lineups.map((L, k) => ({ k, L, p: lineupOutlook(L, sportOf(c), c.type).h2h(op.value), n: 0 }))
+    .sort((a, b) => b.p - a.p || b.L.proj - a.L.proj);
+  const count = Math.max(0, Math.min(100, Math.round(c.h2hCount ?? 4))), stake = c.h2hStake > 0 ? c.h2hStake : 2;
+  const ok = rows.filter(r => r.p >= H2H_MIN);
+  if (ok.length && count) {
+    // split in proportion to each lineup's edge over break-even, but with 2+ good lineups no single one takes more
+    // than half the entries, so one player not playing can't sink the whole night
+    const cap = ok.length >= 2 ? Math.ceil(count / 2) : count;
+    const edge = ok.map(r => r.p - H2H_EVEN), total = edge.reduce((a, b) => a + b, 0);
+    const want = ok.map((r, i) => count * edge[i] / total);
+    ok.forEach((r, i) => (r.n = Math.min(cap, Math.floor(want[i]))));
+    let left = count - ok.reduce((a, r) => a + r.n, 0);
+    // hand out the rest: lineups with none yet first, then by largest leftover share
+    while (left > 0) {
+      const open = ok.map((r, i) => ({ r, i })).filter(x => x.r.n < cap);
+      if (!open.length) break;
+      open.sort((a, b) => (a.r.n === 0) !== (b.r.n === 0) ? (a.r.n === 0 ? -1 : 1) : (want[b.i] - b.r.n) - (want[a.i] - a.r.n));
+      open[0].r.n++; left--;
+    }
+  }
+  const used = rows.reduce((a, r) => a + r.n, 0);
+  const wins = rows.reduce((a, r) => a + r.n * r.p, 0);
+  return { op, rows, count, stake, used, wins, profit: rows.reduce((a, r) => a + r.n * (r.p * H2H_PAYOUT - 1) * stake, 0),
+           worst: Math.max(0, ...rows.map(r => r.n)) * stake, best: rows[0] };
+}
+
+function h2hPanel(c, plan) {
+  if (!plan) return `<section class="plan"><h2>1v1 plan</h2><p class="pnote">Enter the score needed to cash, or a typical 1v1 opponent's score, and Tip-Off will suggest which lineups to put into your 1v1s.</p></section>`;
+  const { op, rows, count, stake, used } = plan;
+  const opTxt = `${Math.round(op.value)} points${op.basis === "estimated" ? " (estimated)" : op.basis === "logged" ? " (from your logged 1v1s)" : ""}`;
+  return `<section class="plan">
+    <div class="phead"><h2>1v1 plan</h2>
+      <label>1v1s to enter <input type="number" min="0" max="100" step="1" inputmode="numeric" id="h2hcount" value="${count}"></label>
+      <label>Stake each <span class="dollar"><input type="number" min="0.5" step="0.5" inputmode="decimal" id="h2hstake" value="${stake}"></span></label>
+    </div>
+    <ol class="prows">${rows.map(r => `<li class="${r.n ? "" : "skip"}">
+      <span class="pl">Lineup ${r.k + 1}</span>
+      <span class="pp ${r.p >= H2H_MIN ? "good" : r.p >= H2H_EVEN ? "ok" : "low"}">${Math.round(r.p * 100)}%</span>
+      <span class="pn">${r.n ? `${r.n} × 1v1` : r.p >= H2H_MIN ? "Not needed" : "Skip"}</span></li>`).join("")}</ol>
+    <p class="pnote">${!count ? "Set how many 1v1s you want to play." : !used
+      ? `None of these lineups reaches ${Math.round(H2H_MIN * 100)}% against an opponent scoring about ${opTxt}. Sitting this slate out is a fair call.`
+      : `Against an opponent scoring about ${opTxt}, expect around ${plan.wins.toFixed(1)} wins from ${used}, roughly ${plan.profit >= 0 ? "+" : "−"}$${Math.abs(plan.profit).toFixed(2)} on $${(used * stake).toFixed(2)} if these chances hold.
+         If one lineup has a bad night you lose its entries, up to $${plan.worst.toFixed(2)}.${used < count ? ` Only ${used} of ${count} are suggested: the rest would go into lineups below ${Math.round(H2H_MIN * 100)}%.` : ""}`}</p>
+  </section>`;
+}
+
+function lineupCard(c, L, k, plan) {
   const cap = RULES[c.type].cap;
   const o = lineupOutlook(L, sportOf(c), c.type);
   const cl = cashLineOf(c), op = oppOf(c);
   const ch = cl ? o.chance(cl.value) : null;
   const hh = op ? o.h2h(op.value) : null;
   const entered = S.results.some(r => r.contestId === c.id && r.key === L.names.join("|"));
+  const row = plan?.rows.find(r => r.k === k), best = plan && plan.best.k === k && plan.best.p >= H2H_MIN;
   return `<article class="lineup g${k % 3}">
     <div class="board">
-      <span class="which">Lineup ${k + 1}<small>${money(L.salary)} of ${money(cap)}</small></span>
+      <span class="which">Lineup ${k + 1}${best ? `<i class="best">Best for 1v1</i>` : ""}<small>${money(L.salary)} of ${money(cap)}</small></span>
       <span class="score">${f1(L.proj)}<small>projected points</small></span>
     </div>
     <div class="cap" title="Salary used"><i style="width:${Math.min(100, L.salary / cap * 100)}%"></i></div>
     <div class="outlook">
       <span class="chips2">
         ${ch != null ? `<span class="chance ${ch >= 0.7 ? "good" : ch >= 0.5 ? "ok" : "low"}" title="Chance of beating the cash line in the full contest">Tournament <b>${Math.round(ch * 100)}%</b></span>` : ""}
-        ${hh != null ? `<span class="chance ${hh >= 0.6 ? "good" : hh >= 0.556 ? "ok" : "low"}" title="Chance of beating a typical 1v1 opponent. Break-even is about 56%.">1v1 <b>${Math.round(hh * 100)}%</b></span>` : ""}
+        ${hh != null ? `<span class="chance ${hh >= H2H_MIN ? "good" : hh >= H2H_EVEN ? "ok" : "low"}" title="Chance of beating a typical 1v1 opponent. Break-even is about 53%.">1v1 <b>${Math.round(hh * 100)}%</b></span>` : ""}
       </span>
       <span class="range">Likely ${Math.round(o.low)}–${Math.round(o.high)}</span>
     </div>
@@ -313,6 +373,7 @@ function lineupCard(c, L, k) {
     <div class="lfoot">
       <button class="btn" data-act="copyone" data-lineup="${k}">Copy</button>
       ${entered ? `<span class="entered">Logged in Results</span>` : `<button class="btn" data-act="enter" data-lineup="${k}">I entered this</button>`}
+      ${row?.n ? `<span class="planned">Plan: ${row.n} × 1v1</span>` : ""}
     </div>
   </article>`;
 }
@@ -420,6 +481,7 @@ document.addEventListener("click", async (e) => {
     case "player": openPlayer(c, b.dataset.name, b.dataset.lineup != null ? Number(b.dataset.lineup) : null); break;
     case "close": closePlayer(); break;
     case "safe": c.safeOnly = !c.safeOnly; solve(c); save(); render(); break;
+    case "order": lineupOrder = lineupOrder === "h2h" ? "proj" : "h2h"; try { localStorage.setItem(ORDER_KEY, lineupOrder); } catch { /* ignore */ } renderMain(); break;
     case "copyone": {
       const L = c.lineups[Number(b.dataset.lineup)];
       const txt = L.players.map(p => `${p.slot === "CAPTAIN" ? "CAP" : p.slot} ${p.name}`).join("\n");
@@ -442,6 +504,12 @@ document.addEventListener("change", (e) => {
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePlayer(); });
 document.addEventListener("change", async (e) => {
+  if (e.target.id === "h2hcount" || e.target.id === "h2hstake") {
+    const c = S.contests.find(x => x.id === S.current); if (!c) return;
+    const v = Number(e.target.value);
+    if (e.target.id === "h2hcount") c.h2hCount = v >= 0 ? Math.round(v) : 4; else c.h2hStake = v > 0 ? v : 2;
+    save(); renderMain();
+  }
   if (e.target.id === "cashline" || e.target.id === "oppscore") {
     const c = S.contests.find(x => x.id === S.current); if (!c) return;
     const v = Number(e.target.value); c[e.target.id === "cashline" ? "cashLine" : "oppScore"] = v > 0 ? v : null; save(); renderMain();
@@ -477,6 +545,10 @@ function openEnter(c, k) {
   enterCtx = { c, k };
   $("#e-contest").value = c.label; $("#e-fee").value = $("#e-fee").value || ""; $("#e-n").value = "1"; $("#e-error").textContent = "";
   $("#e-format").value = /1v1|h2h|head/i.test(c.label) ? "h2h" : /double|triple|50.?50/i.test(c.label) ? "double" : "gpp";
+  const row = h2hPlan(c)?.rows.find(r => r.k === k);
+  if (row?.n && !/double|triple|50.?50|tournament|mini|gpp/i.test(c.label)) {
+    $("#e-format").value = "h2h"; $("#e-n").value = String(row.n); $("#e-fee").value = String(c.h2hStake > 0 ? c.h2hStake : 2);
+  }
   $("#enterdlg").showModal(); $("#e-fee").focus();
 }
 $("#e-save").addEventListener("click", () => {

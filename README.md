@@ -38,7 +38,9 @@ Paste any Draftstars cricket contest exactly like an NBA one. Tip-Off recognises
 
 ## 1v1 (head-to-head) chance
 
-Each lineup also shows its chance of beating a single opponent. **Typical 1v1 opponent** starts as a cautious estimate a little below the cash line. Once you've logged 1v1s, with the opponent's score entered as the line to beat, it switches to your real opponents' median. The calculation allows for both of you sharing players (most in single games). You need about 56% to break even, because Draftstars keeps roughly 10% of a 1v1 pot.
+Each lineup also shows its chance of beating a single opponent. **Typical 1v1 opponent** starts as a cautious estimate a little below the cash line. Once you've logged 1v1s, with the opponent's score entered as the line to beat, it switches to your real opponents' median. The calculation allows for both of you sharing players (most in single games). You need about 53% to break even, because Draftstars pays $3.80 on a $2 1v1.
+
+**1v1 plan:** above the lineups, enter how many 1v1s you want to play and the stake. Tip-Off ranks the lineups by 1v1 chance and splits your entries between those at 60% or better, giving more to the stronger ones. When two or more lineups qualify, none gets more than half the entries, so one player sitting out can't sink the whole night. It also shows the expected wins and profit, and the most you'd lose if one lineup has a bad night. **Order** switches the cards between best-1v1-first and projected points.
 
 ## Results tracker
 
