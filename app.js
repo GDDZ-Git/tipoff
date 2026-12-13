@@ -436,7 +436,7 @@ function safeNotice(c) {
   if (!c.safeOnly) return `<p class="notice">Safe picks only is off, so these lineups can include injured, questionable or fringe players. Turn it back on to leave them out.</p>`;
   if (!n) return "";
   const names = c.proj.filter(p => c.risky.includes(p.name)).sort((a, b) => b.proj - a.proj).slice(0, 4).map(p => p.name);
-  return `<p class="notice safe">Safe picks only: <b>${n} player${n > 1 ? "s" : ""} left out</b> because of an injury tag or an unreliable role (${esc(names.join(", "))}${n > 4 ? " and others" : ""}).
+  return `<p class="notice safe">Safe picks only: <b>${n} player${n > 1 ? "s" : ""} left out</b> because of an injury tag, a recent return from injury or an unreliable role (${esc(names.join(", "))}${n > 4 ? " and others" : ""}).
     See why in the player table, where you can also allow any of them back in.</p>`;
 }
 

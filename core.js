@@ -68,6 +68,7 @@ class PlayerState {
     this.last5 = []; this.last10 = []; this.season = null; this.seasonSum = 0; this.seasonN = 0; this.n = 0; this.lastDay = null;
     this.team = null; this.pos = "F"; this.name = "";
     this.apps = [];                                     // his last 5 team games: played or not, minutes
+    this.missStreak = 0; this.layoff = 0; this.gamesBack = 0;  // team games missed in a row; size of his last layoff; games since
   }
   snapshot(season, day) {
     const sameSeason = this.season === season;
@@ -80,7 +81,15 @@ class PlayerState {
       last5: [...this.last5],
       std10: sampleStd(this.last10),
       recent: sameSeason ? [...this.recent] : [], usualMin: this.minsSlow.v,
+      layoff: this.layoff, gamesBack: this.gamesBack, missStreak: this.missStreak,
     };
+  }
+  teamGame(app) {
+    this.apps.push(app); if (this.apps.length > 5) this.apps.shift();
+    if (!app.played) { this.missStreak++; return; }
+    if (this.missStreak >= 4) { this.layoff = this.missStreak; this.gamesBack = 1; }
+    else if (this.gamesBack) { this.gamesBack++; if (this.gamesBack > 10) { this.gamesBack = 0; this.layoff = 0; } }
+    this.missStreak = 0;
   }
   update(r) {
     this.fpts.add(r.fpts); this.mins.add(r.min); this.minsSlow.add(r.min);
@@ -137,6 +146,7 @@ export function buildHistory(rows) {
     for (const [k, [s, n]] of agg) { const [pid, season] = k.split("|"); prevSeason.set(pid + "|" + (Number(season) + 1), s / n); }
   }
   const ps = (pid) => players.get(pid) || (players.set(pid, new PlayerState()), players.get(pid));
+  const roster = new Map();                           // team -> players last seen with them
   const ts = (t) => teams.get(t) || (teams.set(t, new TeamState()), teams.get(t));
 
   const feats = [];
@@ -166,10 +176,20 @@ export function buildHistory(rows) {
       }, { ...r, histN: snaps[k].n }));
     });
     // update states with today's results
+    const here = new Set();
     for (const r of todays) {
       if (r.played) ps(r.pid).update(r);
-      const p = ps(r.pid); p.team = r.team; p.pos = r.pos; p.name = r.name;
-      p.apps.push({ played: r.played, min: r.min, injured: r.injured, day: r.day }); if (p.apps.length > 5) p.apps.shift();
+      const p = ps(r.pid);
+      if (p.team !== r.team) { roster.get(p.team)?.delete(r.pid); if (!roster.has(r.team)) roster.set(r.team, new Set()); roster.get(r.team).add(r.pid); }
+      p.team = r.team; p.pos = r.pos; p.name = r.name;
+      p.teamGame({ played: r.played, min: r.min, injured: r.injured, day: r.day }); here.add(r.pid);
+    }
+    // Injured and inactive players are often left out of the box score entirely. Count those team games as missed,
+    // so a player coming back from weeks out doesn't look like he "played 5 of his last 5".
+    for (const t of new Set(todays.map(r => r.team))) for (const pid of roster.get(t) || []) {
+      if (here.has(pid)) continue;
+      const p = players.get(pid); if (!p || p.lastDay == null || day - p.lastDay > 120) continue;
+      p.teamGame({ played: false, min: 0, injured: true, absent: true, day });
     }
     const tg = new Map();
     for (const r of todays) if (!tg.has(r.gid + "|" + r.team)) tg.set(r.gid + "|" + r.team, r);
@@ -422,6 +442,11 @@ export function nbaSafety(sp, p, day) {
   const risk = tags.find(t => RISK_TAGS.includes(t));
   if (risk || sp.out) return { safe: false, reason: `Draftstars lists him as ${TAG_WORD[risk] || "out"}` };
   const starter = tags.includes("S") || tags.includes("ES");
+  // First three games back after missing 4+ team games: minutes are often limited. Tested on 2025-26 and this season,
+  // regulars in this spot played under 15 minutes twice as often (15% vs 7%) and had a 15-point-short night 18% of the
+  // time vs 11%. Applies even when Draftstars has him starting.
+  if (p && p.layoff >= 4 && p.gamesBack >= 1 && p.gamesBack <= 3)
+    return { safe: false, reason: `only ${p.gamesBack} game${p.gamesBack > 1 ? "s" : ""} back after missing ${p.layoff} in a row, so his minutes may be limited` };
   if (!p || !p.apps?.length) return starter ? { safe: true, reason: "Draftstars has him starting" } : { safe: false, reason: "no recent NBA games on record" };
   const apps = p.apps, played = apps.filter(a => a.played).length;
   const minPerGame = apps.reduce((a, x) => a + (x.played ? x.min : 0), 0) / apps.length;
