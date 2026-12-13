@@ -27,8 +27,9 @@ export function shortReason(p, slate, ranks, isCaptain) {
   const bits = [];
   const vr = ranks.rank.get(p.name);
   if (isCaptain) bits.push("1.5× points as captain");
+  if (p.coreWarn) bits.push(`minutes not locked in: ${p.coreWarn}`);
   const md = p.info?.minutesDown;
-  if (md) bits.push(`minutes down: ${md.games.map(g => g.min).join(" and ")} vs his usual ${md.usual}`);
+  if (md && !p.coreWarn) bits.push(`minutes down: ${md.games.map(g => g.min).join(" and ")} vs his usual ${md.usual}`);
   if (vr && vr <= 5) bits.push(`#${vr} value on the slate`);
   if (p.info) {
     const parts = Object.entries(p.info.explain.parts).sort((a, b) => b[1] - a[1]);

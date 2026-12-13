@@ -190,6 +190,7 @@ export function buildHistory(rows, opts = {}) {
         prevAvg: prevSeason.get(r.pid + "|" + r.season), pos: r.pos, home: r.home,
         starter: r.starter, missing: missing.get(r.gid + "|" + r.team) || 0,
       }, { ...r, histN: snaps[k].n }));
+      if (opts.keepApps) { const p = players.get(r.pid); feats[feats.length - 1].pre = { apps: p ? [...p.apps] : [], layoff: p?.layoff ?? 0, gamesBack: p?.gamesBack ?? 0, md: minutesDown(snaps[k], (opts.gameMinutes || 48) / 48) }; }
     });
     // update states with today's results
     const here = new Set();
@@ -443,7 +444,9 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
     if (sp.out) proj = 0;
     const safety = nbaSafety(sp, p, day, (hist.gameMinutes || 48) / 48, hist.maxGap || 10);
     const sd = sp.out ? 0 : model.sdOf(proj, f?.sd10);
-    return { ...sp, pid, team: team || "", opp: opp || "", proj, sd, f, note, info, safety };
+    const scale = (hist.gameMinutes || 48) / 48;
+    const core = p ? coreCheck({ apps: p.apps, layoff: p.layoff, gamesBack: p.gamesBack, md: info?.minutesDown }, scale) : { ok: false, reason: "no recent games on record" };
+    return { ...sp, pid, team: team || "", opp: opp || "", proj, sd, f, note, info, safety, core };
   });
 }
 
@@ -487,6 +490,24 @@ export function nbaSafety(sp, p, day, scale = 1, maxGap = 10) {   // maxGap: day
   if (played < apps.length - 1) return { safe: false, reason: `missed ${apps.length - played} of his team's last ${apps.length} games`, summary };
   if (minPerGame < SAFE_MIN * scale) return { safe: false, reason: `only ${Math.round(minPerGame)} minutes a game lately, so a DNP is a real risk`, summary };
   return { safe: true, reason: summary, summary };
+}
+
+// ---------- core players: the ones you pay up for must be locked into big minutes ----------
+// Played every one of his team's last 5 games, averaged 25+ minutes (scaled for 40-minute NBL games), had no game
+// under 20 in his last 3, no Minutes down warning and isn't in his first 5 games back from a layoff.
+export const CORE_MIN = 25, CORE_FLOOR = 20;
+export function coreCheck(q, scale = 1) {
+  const apps = q?.apps || [];
+  if (apps.length < 3) return { ok: false, reason: "not enough recent games to trust his minutes" };
+  const missed = apps.filter(a => !a.played).length;
+  if (missed) return { ok: false, reason: `missed ${missed} of his team's last ${apps.length} games` };
+  const avg = apps.reduce((a, x) => a + x.min, 0) / apps.length;
+  if (avg < CORE_MIN * scale) return { ok: false, reason: `averaging ${Math.round(avg)} minutes lately, under ${Math.round(CORE_MIN * scale)}` };
+  const short = apps.slice(-3).find(a => a.min < CORE_FLOOR * scale);
+  if (short) return { ok: false, reason: `played only ${Math.round(short.min)} minutes in one of his last 3 games` };
+  if (q.md) return { ok: false, reason: "his minutes have dropped lately" };
+  if (q.layoff >= 4 && q.gamesBack >= 1 && q.gamesBack <= 5) return { ok: false, reason: `only ${q.gamesBack} games back from a layoff` };
+  return { ok: true, reason: `${Math.round(avg)} minutes a game, every game` };
 }
 
 // Actual Draftstars points for a player on (or just after) a date, once the stats are in. null = not played yet / no stats.

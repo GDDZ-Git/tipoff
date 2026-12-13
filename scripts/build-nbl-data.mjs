@@ -73,10 +73,15 @@ async function main() {
       n("three_pointers_made"), home ? g.hs : g.as, home ? g.as : g.hs]);
   }
   const gameList = order.map(([id, g]) => [gid.get(id), g.date, g.season, g.home, g.away]);
+  // this season's games still to come (or played but not in the data yet): [utc, local date, home, away]
+  const now = Math.max(...results.map(r => seasonNum(r.season)).filter(Number.isFinite));
+  const scheduled = results.filter(r => seasonNum(r.season) === now && r.match_status !== "COMPLETE" && r.match_time_utc)
+    .map(r => [r.match_time_utc.replace(" ", "T"), localDate(r.match_time_utc), teamCode(r.home_team_name), teamCode(r.away_team_name)])
+    .filter(g => g[2] && g[3]).sort((a, b) => a[0].localeCompare(b[0])).slice(0, 40);
   const latest = order.length ? order[order.length - 1][1].date : null;
   const json = { source: "nblR (github.com/JaseZiv/nblr_data)", built: new Date().toISOString(), latest,
     cols: ["game", "player", "team", "opp", "home", "pos", "starter", "min", "pts", "reb", "ast", "stl", "blk", "tov", "tpm", "teamPts", "oppPts"],
-    games: gameList, players: names, rows: out };
+    games: gameList, scheduled, players: names, rows: out };
   mkdirSync("data", { recursive: true });
   writeFileSync(OUT, JSON.stringify(json));
   console.log(`Saved ${OUT}: ${gameList.length} games, ${names.length} players, ${out.length} player-games, latest ${latest}`);

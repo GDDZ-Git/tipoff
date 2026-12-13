@@ -48,6 +48,12 @@ Stats come from the nblR data (github.com/JaseZiv/nblr_data), which updates once
 
 The NBA model also looks at who should win. From each team's last 15 results it works out an expected winning margin (with 1.5 points for home court) and each team's share of the expected scoring. Players on the stronger team get a small boost, and big mismatches allow for starters sitting late in a blowout. Tested on the 2025-26 season and this season so far, it removed most of the model's tendency to underrate favourites (from about +0.9 points per player to +0.3) and, where it changed a single-game lineup, the new lineup outscored the old one 59% of the time. It's a small effect: it changes about one lineup in eight. For single games the contest header shows who recent results say should win.
 
+## Core players: 25+ minutes
+
+Players priced above the average lineup slot (for example $11,111 on a 9-player $100k night) count as core picks. With **Core players 25+ min** on, a core player is only used if he played every one of his team's last 5 games, averaged 25+ minutes (21 for 40-minute NBL games), had no game under 20 minutes (17 NBL) in his last 3, has no Minutes down warning, and isn't in his first 5 games back from a layoff. Cheaper players only need to pass the normal Safe picks rules.
+
+It's on by default for NBA full nights and NBL 7-player contests. Tested on 2025-26 and this season, it halved how often a core player played under 20 minutes (3.1% to 1.6% last season, 1.6% to 0% this season) with lineup scores about the same (+1 point). In single games it's off by default and shows an orange **Minutes not locked in** note instead: there it cost about 8 points a lineup in NBA (2 in NBL), and the new lineup won only 15-36% of the time, because it mostly removed stars after one short night. You can turn it on per contest.
+
 ## Coming back from injury
 
 Players who were injured or inactive are often missing from the box scores entirely, so Tip-Off now counts those team games as missed. **Safe picks** leaves out anyone in his first three games back after missing four or more in a row, even if Draftstars has him starting: tested on 2025-26 and this season, regulars in that spot played under 15 minutes twice as often (15% vs 7%) and fell 15+ points short of projection 18% of the time vs 11%.

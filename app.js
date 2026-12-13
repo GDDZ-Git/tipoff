@@ -35,10 +35,11 @@ function showStatus() {
   let t = `NBA stats to ${S.latest}`;
   if (S.cric) t += `, cricket to ${S.cric.latest}`;
   if (S.nbl) t += `, NBL to ${S.nbl.latest}`;
+  const nblGap = S.nbl?.missing?.length ? `. NBL stats don't have ${S.nbl.missing.map(([, h, a]) => `${h} v ${a}`).join(", ")} yet, so minutes and DNPs from ${S.nbl.missing.length > 1 ? "those games" : "that game"} aren't picked up` : "";
   // Tonight's slate (US date) should have last night's games in the stats. If not, players just back from injury,
   // minutes drops and DNPs from last night are invisible, so Safe picks can't catch them.
   const warn = age >= 2 ? `. Last night's NBA games aren't in the stats yet, so last-night injury returns and minutes changes won't be picked up. Check again in a few hours.` : "";
-  setStatus(t + warn, age >= 2 ? "warn" : "ok");
+  setStatus(t + warn + nblGap, age >= 2 || nblGap ? "warn" : "ok");
 }
 // NBL stats load only when the first NBL contest is added (built daily by .github/workflows/nbl-data.yml)
 function ensureNbl() {
@@ -59,6 +60,8 @@ const sportOf = (c) => c.type === "cricket" ? "cricket" : c.type === "nbl" || c.
 const KIND = { classic: "NBA full night", single: "NBA single game", cricket: "BBL cricket", nbl: "NBL", nblsingle: "NBL single game" };
 // Basketball stats and today's date for a contest: NBA games are dated in New York, NBL games in Australia
 const ball = (c) => sportOf(c) === "nbl" ? { hist: S.nbl?.hist, model: S.nbl?.model, date: sydDate() } : { hist: S.hist, model: S.model, date: nyDate() };
+// Salary above which a player counts as a core pick: the average salary per lineup slot
+const coreThreshold = (c) => { const R = RULES[c.type]; const n = R.captainMult ? R.flex + R.captainMult : Object.values(R.slots).reduce((a, b) => a + b, 0); return capOf(c) / n; };
 const capOf = (c) => (c.cap >= 30000 && c.cap <= 200000 ? c.cap : null) || RULES[c.type].cap;
 const LONG_TEAM = { MLR: "Melbourne Renegades", MLS: "Melbourne Stars", PER: "Perth Scorchers", SYS: "Sydney Sixers", SYT: "Sydney Thunder",
   ADS: "Adelaide Strikers", BRH: "Brisbane Heat", HBH: "Hobart Hurricanes" };
@@ -69,7 +72,7 @@ function setStatus(text, kind = "busy") { const el = $("#status"); el.textConten
 function save() {
   try {
     localStorage.setItem(STORE, JSON.stringify(S.contests.map(c => ({
-      id: c.id, label: c.label, customLabel: c.customLabel, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, allowed: c.allowed, cashLine: c.cashLine, oppScore: c.oppScore, h2hCount: c.h2hCount, h2hStake: c.h2hStake,
+      id: c.id, label: c.label, customLabel: c.customLabel, input: c.input, typeChoice: c.typeChoice, minDiff: c.minDiff, safeOnly: c.safeOnly, coreRule: c.coreRule, allowed: c.allowed, cashLine: c.cashLine, oppScore: c.oppScore, h2hCount: c.h2hCount, h2hStake: c.h2hStake,
       locked: c.locked, excluded: c.excluded, count: c.count, created: c.created }))));
   } catch { /* storage unavailable: the dashboard still works for this visit */ }
 }
@@ -130,7 +133,7 @@ async function makeContest(cfg) {
   if ((slate.type === "nbl" || slate.type === "nblsingle") && !S.nbl) { setStatus("Loading NBL stats…"); await ensureNbl(); }
   const c = { id: cfg.id || String(Date.now()), created: cfg.created || Date.now(), input: cfg.input, typeChoice: cfg.typeChoice,
               minDiff: cfg.minDiff, locked: cfg.locked || [], excluded: cfg.excluded || [], count: cfg.count || 3,
-              safeOnly: cfg.safeOnly !== false, allowed: cfg.allowed || [], cashLine: cfg.cashLine ?? null, oppScore: cfg.oppScore ?? null, h2hCount: cfg.h2hCount ?? 4, h2hStake: cfg.h2hStake ?? 2,
+              safeOnly: cfg.safeOnly !== false, coreRule: cfg.coreRule, allowed: cfg.allowed || [], cashLine: cfg.cashLine ?? null, oppScore: cfg.oppScore ?? null, h2hCount: cfg.h2hCount ?? 4, h2hStake: cfg.h2hStake ?? 2,
               ...slate };
   c.customLabel = cfg.customLabel === true ||
     (cfg.customLabel === undefined && !!cfg.label && !isAutoLabel(cfg.label) && !slate.title && cfg.label !== prettyTitle(slate));  // older saves had no flag
@@ -158,6 +161,16 @@ function solve(c) {
   if (c.type === "cricket") { const r = projectCricket(c.players, S.cric, S.cricModel, sydDate()); c.proj = r.players; c.cricMeta = r; }
   else { const b = ball(c); c.proj = projectSlate(c.players, b.hist, b.model, b.date); }
   // Safe picks only: leave out risky players unless you've allowed or locked them
+  // Core players (priced above the average slot) must be locked into 25+ minutes. On by default for full-night
+  // and NBL 7-player contests; in single games it's a warning, because there it left out too many stars (see README).
+  if (c.coreRule == null) c.coreRule = !isSingle(c.type) && c.type !== "cricket";
+  const coreLine = coreThreshold(c);
+  for (const p of c.proj) {
+    p.coreWarn = null;
+    if (!p.core || p.core.ok || p.out || !(p.salary >= coreLine) || (p.safety && !p.safety.safe)) continue;
+    if (c.coreRule) p.safety = { safe: false, reason: `priced as a core player, but ${p.core.reason}`, core: true };
+    else p.coreWarn = p.core.reason;
+  }
   c.risky = c.proj.filter(p => p.safety && !p.safety.safe && !p.out && !c.allowed.includes(p.name) && !c.locked.includes(p.name)).map(p => p.name);
   const excluded = c.safeOnly ? [...new Set([...c.excluded, ...c.risky])] : c.excluded;
   c.lineups = bestLineups(S.highs, c.proj, c.type, { n: c.count, minDiff: c.minDiff, locked: c.locked, excluded, cap: capOf(c) });
@@ -245,6 +258,7 @@ function renderMain() {
         ${cashLineField(c)}</div>
       <div class="tools">
         <button class="btn safe-toggle" data-act="safe" aria-pressed="${c.safeOnly}">${c.safeOnly ? "Safe picks only: on" : "Safe picks only: off"}</button>
+        ${c.type !== "cricket" && c.safeOnly ? `<button class="btn safe-toggle" data-act="core" aria-pressed="${!!c.coreRule}" title="Players priced above ${money(coreThreshold(c))} must have played every recent game, 25+ minutes a game">${c.coreRule ? "Core players 25+ min: on" : "Core players 25+ min: off"}</button>` : ""}
         <button class="btn" data-act="order">${lineupOrder === "h2h" ? "Order: best 1v1 first" : "Order: projected points"}</button>
         <button class="btn" data-act="copy">Copy lineups</button>
         <button class="btn" data-act="add">Update player list</button>
@@ -398,7 +412,7 @@ function lineupCard(c, L, k, plan) {
       <span class="range">Likely ${Math.round(o.low)}–${Math.round(o.high)}</span>
     </div>
     ${L.players.map(p => `
-      <button class="prow ${p.slot === "CAPTAIN" ? "captain" : ""} ${p.info?.minutesDown ? "mdn" : ""}" data-act="player" data-name="${esc(p.name)}" data-lineup="${k}">
+      <button class="prow ${p.slot === "CAPTAIN" ? "captain" : ""} ${p.info?.minutesDown || p.coreWarn ? "mdn" : ""}" data-act="player" data-name="${esc(p.name)}" data-lineup="${k}">
         <span class="slot">${p.slot === "CAPTAIN" ? "CAP" : p.slot}</span>
         <span class="pname">${esc(p.name)}<em>${esc(p.team)}</em></span>
         <span class="pnum"><b>${f1(p.proj)}</b><span>${money(p.salary)}</span></span>
@@ -418,6 +432,7 @@ function openPlayer(c, name, lineupIdx) {
   const p = L ? L.players.find(q => q.name === name) : { ...base, slot: null };
   const cric = c.type === "cricket";
   const reasons = cric ? cricketRundown(p, c, c.ranks, L, capOf(c)) : rundown(p, c, c.ranks, L, capOf(c));
+  if (base.coreWarn) reasons.splice(1, 0, `<b>Minutes not locked in:</b> he's priced as a core player, but ${esc(base.coreWarn)}. In single games Tip-Off doesn't leave these players out automatically (past results say it costs more than it saves), so check the news, or turn on <b>Core players 25+ min</b> to leave them out.`);
   if (base.safety && !base.out) reasons.splice(1, 0, base.safety.safe
     ? `<b>Safe pick:</b> ${esc(base.safety.reason)}.`
     : `<b>Not a safe pick:</b> ${esc(base.safety.reason)}.${c.safeOnly && c.risky.includes(base.name) ? " Safe picks only is leaving him out." : ""}`);
@@ -461,7 +476,7 @@ function safeNotice(c) {
   if (!c.safeOnly) return `<p class="notice">Safe picks only is off, so these lineups can include injured, questionable or fringe players. Turn it back on to leave them out.</p>`;
   if (!n) return "";
   const names = c.proj.filter(p => c.risky.includes(p.name)).sort((a, b) => b.proj - a.proj).slice(0, 4).map(p => p.name);
-  return `<p class="notice safe">Safe picks only: <b>${n} player${n > 1 ? "s" : ""} left out</b> because of an injury tag, a recent return from injury or an unreliable role (${esc(names.join(", "))}${n > 4 ? " and others" : ""}).
+  return `<p class="notice safe">Safe picks only: <b>${n} player${n > 1 ? "s" : ""} left out</b> because of an injury tag, a recent return from injury, an unreliable role${c.coreRule ? " or core-player minutes not locked in" : ""} (${esc(names.join(", "))}${n > 4 ? " and others" : ""}).
     See why in the player table, where you can also allow any of them back in.</p>`;
 }
 
@@ -515,6 +530,7 @@ document.addEventListener("click", async (e) => {
     case "player": openPlayer(c, b.dataset.name, b.dataset.lineup != null ? Number(b.dataset.lineup) : null); break;
     case "close": closePlayer(); break;
     case "safe": c.safeOnly = !c.safeOnly; solve(c); save(); render(); break;
+    case "core": c.coreRule = !c.coreRule; solve(c); save(); render(); break;
     case "order": lineupOrder = lineupOrder === "h2h" ? "proj" : "h2h"; try { localStorage.setItem(ORDER_KEY, lineupOrder); } catch { /* ignore */ } renderMain(); break;
     case "copyone": {
       const L = c.lineups[Number(b.dataset.lineup)];

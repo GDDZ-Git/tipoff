@@ -30,5 +30,9 @@ export function buildNbl(data) {
   const hist = buildHistory(rows);
   hist.gameMinutes = NBL_GAME_MINUTES; hist.leagueName = "NBL"; hist.maxGap = 24;   // NBL teams can go 2+ weeks between games
   const model = trainModel(hist.feats);
-  return { hist, model, latest: data.latest, rows };
+  // games already played that the stats don't have yet (the nblR data updates once a day)
+  const now = Date.now(), have = new Set(data.games.map(g => g[3] + g[4] + g[1]));
+  const missing = (data.scheduled || []).filter(([utc, date, home, away]) => Date.parse(utc + "Z") + 3 * 3600e3 < now && !have.has(home + away + date))
+    .map(([, date, home, away]) => [date, home, away]);
+  return { hist, model, latest: data.latest, rows, missing };
 }
