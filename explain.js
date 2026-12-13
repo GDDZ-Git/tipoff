@@ -12,7 +12,7 @@ export function valueRanks(slate) {
   return { rank: r, n: pool.length };
 }
 
-const PART_LABEL = { matchup: "Matchup", pace: "Game pace", home: "Home / away", rest: "Rest", injuries: "Injured teammates", role: "Starting role" };
+const PART_LABEL = { matchup: "Matchup", pace: "Game pace", home: "Home / away", rest: "Rest", injuries: "Injured teammates", role: "Starting role", strength: "Team strength" };
 
 // Factor list for the bar chart.
 export function factors(p) {
@@ -37,6 +37,7 @@ export function shortReason(p, slate, ranks, isCaptain) {
       if (k === "home") bits.push(`home court ${signed(v)}`);
       if (k === "pace") bits.push(`fast game ${signed(v)}`);
       if (k === "role") bits.push(`moved into the starting five ${signed(v)}`);
+      if (k === "strength") bits.push(`stronger team ${signed(v)}`);
     }
     const a5 = avg(p.info.snap.last5), sa = p.info.snap.seasonAvg;
     if (isFinite(a5) && isFinite(sa) && a5 > sa * 1.15 && bits.length < 3) bits.push(`hot: ${fmt1(a5)} over the last 5`);
@@ -97,6 +98,11 @@ export function rundown(p, slate, ranks, lineup, cap) {
   if (ha) out.push(`Playing ${ha} (${signed(e.parts.home)}).` + (p.f.b2b ? ` Second night of a back-to-back (${signed(e.parts.rest)}).` : ""));
   const others = p.info.teamOut.filter(o => o.name !== p.name);
   if (others.length) out.push(`${p.team} are without ${others.map(o => o.name).join(", ")}: about ${Math.round(others.reduce((a, o) => a + o.mins, 0))} minutes a night to share out. Effect on him: ${signed(e.parts.injuries)}.`);
+  if (p.opp && isFinite(p.f.margin) && Math.abs(p.f.margin) >= 1) {
+    const by = Math.round(Math.abs(p.f.margin));
+    out.push(`On recent results ${p.team} would be expected to ${p.f.margin > 0 ? "win" : "lose"} by about ${by}` +
+      `${Math.abs(p.f.margin) >= 8 ? ", a big enough gap that starters can sit late if it becomes a blowout" : ""}. Team strength effect: ${signed(e.parts.strength ?? 0)}.`);
+  }
   if (Math.abs(e.parts.pace) >= 0.3) out.push(`This game projects ${e.parts.pace > 0 ? "faster and higher-scoring" : "slower and lower-scoring"} than usual (${signed(e.parts.pace)}).`);
   if (lineup) {
     const sw = bestSwap(p, lineup, slate, cap);

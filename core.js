@@ -91,15 +91,16 @@ class PlayerState {
 
 // Rolling team context: fantasy points allowed to each position group, scoring environment, rest.
 class TeamState {
-  constructor() { this.allowed = { G: [], F: [], C: [] }; this.total = []; this.lastDay = null; }
+  constructor() { this.allowed = { G: [], F: [], C: [] }; this.total = []; this.margin = []; this.pf = []; this.pa = []; this.lastDay = null; }
   snapshot(day) {
     const m = (a) => a.length >= 3 ? a.reduce((x, y) => x + y, 0) / a.length : NaN;
     return { allowG: m(this.allowed.G), allowF: m(this.allowed.F), allowC: m(this.allowed.C), total: m(this.total),
+             margin: m(this.margin), pf: m(this.pf), pa: m(this.pa),
              rest: this.lastDay == null ? 3 : Math.min(5, day - this.lastDay) };
   }
-  update(day, allowed, total) {
+  update(day, allowed, total, margin, pf, pa) {
     for (const k of ["G", "F", "C"]) { this.allowed[k].push(allowed[k]); if (this.allowed[k].length > 15) this.allowed[k].shift(); }
-    this.total.push(total); if (this.total.length > 15) this.total.shift();
+    for (const [a, v] of [[this.total, total], [this.margin, margin], [this.pf, pf], [this.pa, pa]]) { a.push(v); if (a.length > 15) a.shift(); }
     this.lastDay = day;
   }
 }
@@ -170,7 +171,7 @@ export function buildHistory(rows) {
     for (const r of todays) if (!tg.has(r.gid + "|" + r.team)) tg.set(r.gid + "|" + r.team, r);
     for (const [k, r] of tg) {
       const a = allowedGames.get(k) || { G: 0, F: 0, C: 0 };
-      ts(r.team).update(day, a, r.teamPts + r.oppPts);
+      ts(r.team).update(day, a, r.teamPts + r.oppPts, r.teamPts - r.oppPts, r.teamPts, r.oppPts);
     }
     i = j;
   }
@@ -195,6 +196,12 @@ export function makeFeatureRow(ctx, out = {}) {
   const b2b = ctx.team && ctx.team.rest <= 1 ? 1 : 0;
   const starter = ctx.starter == null ? startRate : ctx.starter;
   const seasonW = Math.min(s.seasonN, 20) / 20;      // how much to trust this season vs last
+  // Team strength from each side's last 15 results: expected winning margin (like a bookmaker's line, with
+  // 1.5 points for home court) and this team's expected share of the game's points.
+  const T = ctx.team, O = ctx.opp;
+  const margin = T && O && isFinite(T.margin) && isFinite(O.margin) ? (T.margin - O.margin) / 2 + (home - 0.5) * 3 : 0;
+  const tp = T && O ? (T.pf + O.pa) / 2 : NaN, op = T && O ? (O.pf + T.pa) / 2 : NaN;
+  const share = isFinite(tp) && isFinite(op) && tp + op > 0 ? tp / (tp + op) - 0.5 : 0;
   const x = [
     ewmF, avg5, seasonAvg, prevAvg, seasonW * seasonAvg + (1 - seasonW) * prevAvg,
     ewmMin, fpm * ewmMin,
@@ -206,13 +213,25 @@ export function makeFeatureRow(ctx, out = {}) {
     (starter - startRate) * fpm * 10, starter,        // promoted to / dropped from starting lineup
     s.daysOff > 10 ? ewmF : 0,                        // returning from a long absence
     s.n < 5 ? 1 : 0, Math.min(s.n, 82) / 82,
+    margin * ewmF / 10,                               // on the stronger team (more points to go round)
+    Math.abs(margin) * ewmF * starter / 10,           // mismatch: blowout minutes for starters
+    Math.abs(margin) * ewmF * (1 - starter) / 10,     // ...and for the bench
+    share * ewmF,                                     // this team's share of the expected scoring
   ];
-  return { x, ...out, oppAllow, pace, home, b2b, missing: ctx.missing, starter, ewmMin, seasonAvg, sd10: s.std10 };
+  return { x, ...out, oppAllow, pace, home, b2b, missing: ctx.missing, starter, ewmMin, seasonAvg, sd10: s.std10, margin };
 }
-export const ADJUSTMENTS = { matchup: [7], pace: [8], home: [9, 10], rest: [11, 12], injuries: [13, 14], role: [15] };
+export const ADJUSTMENTS = { matchup: [7], pace: [8], home: [9, 10], rest: [11, 12], injuries: [13, 14], role: [15], strength: [20, 21, 22, 23] };
 export const FEATURE_NAMES = ["recent form", "last 5 avg", "season avg", "last season avg", "blended avg",
   "minutes", "points per min x mins", "matchup", "game pace", "home x form", "home", "back-to-back x form",
-  "back-to-back", "teammates out x rate", "teammates out", "lineup change", "starter", "returning", "new player", "experience"];
+  "back-to-back", "teammates out x rate", "teammates out", "lineup change", "starter", "returning", "new player", "experience",
+  "team strength x form", "mismatch x starter", "mismatch x bench", "team share of scoring"];
+
+// Expected winning margin for `team` against `opp` (positive = favoured), from recent results.
+export function expectedMargin(hist, team, opp, homeTeam, day) {
+  const T = hist.teams.get(team)?.snapshot(day), O = hist.teams.get(opp)?.snapshot(day);
+  if (!T || !O || !isFinite(T.margin) || !isFinite(O.margin)) return null;
+  return (T.margin - O.margin) / 2 + (homeTeam == null ? 0 : homeTeam === team ? 1.5 : -1.5);
+}
 
 // ---------- ridge regression (closed form) ----------
 export function fitRidge(X, y, lambda = 1.0) {

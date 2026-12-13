@@ -36,6 +36,10 @@ Paste any Draftstars cricket contest exactly like an NBA one. Tip-Off recognises
 - Lineups are the highest-projected ones from **safe players only**. Tested on 171 past NBA nights, deliberately picking "steadier" players didn't raise the cash rate, but cost about 2 points on average. The real risk to a cash is a player who doesn't play, and Safe picks handles that.
 - The chance-to-cash figures allow for lineups landing about 1.5% below projection on average and scores spreading about 12% wider than predicted (both measured on past NBA nights; cricket gets a wider margin).
 
+## Team strength
+
+The NBA model also looks at who should win. From each team's last 15 results it works out an expected winning margin (with 1.5 points for home court) and each team's share of the expected scoring. Players on the stronger team get a small boost, and big mismatches allow for starters sitting late in a blowout. Tested on the 2025-26 season and this season so far, it removed most of the model's tendency to underrate favourites (from about +0.9 points per player to +0.3) and, where it changed a single-game lineup, the new lineup outscored the old one 59% of the time. It's a small effect: it changes about one lineup in eight. For single games the contest header shows who recent results say should win.
+
 ## 1v1 (head-to-head) chance
 
 Each lineup also shows its chance of beating a single opponent. **Typical 1v1 opponent** starts as a cautious estimate a little below the cash line. Once you've logged 1v1s, with the opponent's score entered as the line to beat, it switches to your real opponents' median. The calculation allows for both of you sharing players (most in single games). You need about 53% to break even, because Draftstars pays $3.80 on a $2 1v1.

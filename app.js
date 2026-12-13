@@ -1,7 +1,7 @@
 import { parquetReadObjects } from "./index.js";
 import { decompress as zstd } from "./fzstd.mjs";
 import highsLoader from "./highs.mjs";
-import { COLUMNS, DATA_URL, cleanRows, buildHistory, trainModel, projectSlate } from "./core.js";
+import { COLUMNS, DATA_URL, cleanRows, buildHistory, trainModel, projectSlate, expectedMargin } from "./core.js";
 import { parsePastedText, parseCSV, prepareSlate, textFromClipboardHtml } from "./parse.js";
 import { bestLineups, RULES } from "./optimize.js";
 import { valueRanks, shortReason, rundown, factors } from "./explain.js";
@@ -217,7 +217,7 @@ function renderMain() {
   m.innerHTML = `
     <div class="chead">
       <div><span class="kicker">${esc(rules.label)}</span><h1>${esc(c.label)}</h1>
-        <p>${esc(matchTxt)}, ${c.players.length} players${c.captainTab ? ". Captain prices were converted to base prices." : ""}</p>
+        <p>${esc(matchTxt)}, ${c.players.length} players.${esc(favouriteTxt(c))}${c.captainTab ? " Captain prices were converted to base prices." : ""}</p>
         ${cashLineField(c)}</div>
       <div class="tools">
         <button class="btn safe-toggle" data-act="safe" aria-pressed="${c.safeOnly}">${c.safeOnly ? "Safe picks only: on" : "Safe picks only: off"}</button>
@@ -254,6 +254,15 @@ function renderMain() {
           </tr>`).join("")}</tbody></table></div>
       <button class="btn primary" data-act="rebuild" style="margin-top:12px">Rebuild lineups</button>
     </details>`;
+}
+
+// Single NBA game: who recent results say should win, and by roughly how much
+function favouriteTxt(c) {
+  if (c.type === "cricket" || c.games.length !== 1 || !S.hist) return "";
+  const g = c.players[0]?.game; if (!g) return "";
+  const m = expectedMargin(S.hist, g.home, g.away, g.homeUnknown ? null : g.home, Math.floor(Date.parse(nyDate() + "T00:00:00Z") / 86400000));
+  if (m == null) return "";
+  return Math.abs(m) < 1.5 ? " On recent results it's close to even." : ` On recent results ${m > 0 ? g.home : g.away} should win by about ${Math.round(Math.abs(m))}.`;
 }
 
 function cashLineOf(c) {
