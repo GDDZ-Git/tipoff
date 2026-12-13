@@ -4,7 +4,7 @@ export const RULES = {
   single: { label: "NBA single-game (Captain + 5, $75k)", cap: 75000, captainMult: 1.5, flex: 5 },
   cricket: { label: "Cricket (4 batters + 3 bowlers, $100k)", cap: 100000, slots: { BAT: 4, BOW: 3 }, maxPerTeam: 6 },
   nbl: { label: "NBL (3 guards, 3 forwards, 1 centre, $100k)", cap: 100000, slots: { GRD: 3, FWD: 3, CTR: 1 }, maxPerTeam: 5 },
-  nblsingle: { label: "NBL single-game (Captain + 5)", cap: 75000, captainMult: 1.5, flex: 5 },
+  nblsingle: { label: "NBL single-game (Captain + 5, $100k)", cap: 100000, captainMult: 1.5, flex: 5 },   // NBL prices are on a $100k scale
 };
 export const isSingle = (type) => !!RULES[type]?.captainMult;
 
@@ -54,6 +54,7 @@ function solveSingle(highs, pool, previous, minDiff, locked, R = RULES.single) {
   const m = R.captainMult;
   const obj = [], cons = [], bins = [];
   for (const p of pool) { obj.push([p.proj * m, `c${p.i}`], [p.proj, `f${p.i}`]); bins.push(`c${p.i}`, `f${p.i}`); cons.push([[[1, `c${p.i}`], [1, `f${p.i}`]], "<=", 1]); }
+  for (const p of pool) if (p.noCaptain) cons.push([[[1, `c${p.i}`]], "=", 0]);    // e.g. minutes not locked in
   cons.push([pool.map(p => [1, `c${p.i}`]), "=", 1]);
   cons.push([pool.map(p => [1, `f${p.i}`]), "=", R.flex]);
   cons.push([pool.flatMap(p => [[p.salary * m, `c${p.i}`], [p.salary, `f${p.i}`]]), "<=", R.cap]);

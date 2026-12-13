@@ -172,8 +172,17 @@ function solve(c) {
     else p.coreWarn = p.core.reason;
   }
   c.risky = c.proj.filter(p => p.safety && !p.safety.safe && !p.out && !c.allowed.includes(p.name) && !c.locked.includes(p.name)).map(p => p.name);
+  // Single games: never captain a player averaging under 20 minutes (16-17 in the NBL). On past games this never
+  // changed a lineup when the salary cap was right; it's a guard against a wrong cap or an odd price list.
+  if (isSingle(c.type)) { const minCap = 20 * (sportOf(c) === "nbl" ? 40 / 48 : 1); for (const p of c.proj) p.noCaptain = !(p.info?.snap?.ewmMin >= minCap); }
   const excluded = c.safeOnly ? [...new Set([...c.excluded, ...c.risky])] : c.excluded;
   c.lineups = bestLineups(S.highs, c.proj, c.type, { n: c.count, minDiff: c.minDiff, locked: c.locked, excluded, cap: capOf(c) });
+  c.captainGuardOff = false;
+  if (!c.lineups.length && isSingle(c.type)) {        // nothing fits with the captain guard: build without it, and say so
+    c.proj.forEach(p => { p.noCaptain = false; });
+    c.lineups = bestLineups(S.highs, c.proj, c.type, { n: c.count, minDiff: c.minDiff, locked: c.locked, excluded, cap: capOf(c) });
+    c.captainGuardOff = c.lineups.length > 0;
+  }
   c.ranks = valueRanks(c);
 }
 
@@ -254,7 +263,7 @@ function renderMain() {
   m.innerHTML = `
     <div class="chead">
       <div><span class="kicker">${esc(capOf(c) !== rules.cap ? rules.label.replace(/\$\d+k/, "$" + Math.round(capOf(c) / 1000) + "k") : rules.label)}</span><h1>${esc(c.label)}</h1>
-        <p>${esc(matchTxt)}, ${c.players.length} players.${esc(favouriteTxt(c))}${c.captainTab ? " Captain prices were converted to base prices." : ""}</p>
+        <p>${esc(matchTxt)}, ${c.players.length} players.${esc(favouriteTxt(c))}${c.captainTab ? " Captain prices were converted to base prices." : ""}${c.captainGuardOff ? " No lineup fits under the cap with a 20-minute captain, so the captain may be a low-minutes player: check the salary cap." : ""}${c.cap ? "" : ` The salary cap wasn't on what you pasted, so this assumes ${money(capOf(c))}: if Draftstars shows a different cap, paste the whole lineup page (Ctrl+A) to pick it up.`}</p>
         ${cashLineField(c)}</div>
       <div class="tools">
         <button class="btn safe-toggle" data-act="safe" aria-pressed="${c.safeOnly}">${c.safeOnly ? "Safe picks only: on" : "Safe picks only: off"}</button>

@@ -484,7 +484,12 @@ export function nbaSafety(sp, p, day, scale = 1, maxGap = 10) {   // maxGap: day
   const minPerGame = apps.reduce((a, x) => a + (x.played ? x.min : 0), 0) / apps.length;
   const lastDay = apps[apps.length - 1].day, gap = day - lastDay;
   const summary = `played ${played} of his last ${apps.length} games, ${Math.round(minPerGame)} minutes a game`;
-  if (starter) return { safe: true, reason: `Draftstars has him ${tags.includes("S") ? "starting" : "expected to start"}; ${summary}`, summary };
+  if (starter) {
+    // Starting isn't enough on its own: some starters (often bigs) only play 10-15 minutes
+    const pl = apps.filter(a => a.played), perPlayed = pl.length ? pl.reduce((a, x) => a + x.min, 0) / pl.length : 0;
+    if (pl.length && perPlayed < SAFE_MIN * scale) return { safe: false, reason: `Draftstars has him starting, but he's only playing ${Math.round(perPlayed)} minutes a game`, summary };
+    return { safe: true, reason: `Draftstars has him ${tags.includes("S") ? "starting" : "expected to start"}; ${summary}`, summary };
+  }
   if (gap > maxGap) return { safe: false, reason: `hasn't played for ${gap} days, so his minutes are uncertain`, summary };
   if (!apps[apps.length - 1].played) return { safe: false, reason: `didn't play in his team's last game (${summary})`, summary };
   if (played < apps.length - 1) return { safe: false, reason: `missed ${apps.length - played} of his team's last ${apps.length} games`, summary };
