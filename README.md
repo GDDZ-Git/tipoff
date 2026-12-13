@@ -44,6 +44,10 @@ The NBA model also looks at who should win. From each team's last 15 results it 
 
 Players who were injured or inactive are often missing from the box scores entirely, so Tip-Off now counts those team games as missed. **Safe picks** leaves out anyone in his first three games back after missing four or more in a row, even if Draftstars has him starting: tested on 2025-26 and this season, regulars in that spot played under 15 minutes twice as often (15% vs 7%) and fell 15+ points short of projection 18% of the time vs 11%.
 
+## Injured teammates
+
+When a player's teammates are out, he usually gets more minutes and shots. Tip-Off learns how much from past games, and it now also counts teammates who were left out of the box score (usually injured), not just those listed as did-not-play. That made projections more accurate (average miss down from 7.51 to 7.45 points last season, 7.23 to 7.20 this season) and removed a tendency to underrate players whose teammates were out.
+
 ## Minutes down
 
 Players whose last game, or last two, were well below their usual minutes get a **Minutes down** warning on their lineup card, in the player table and in their rundown, with the opponent and final margin of those games so you can tell a blowout from a real role change. The warning doesn't change projections or picks: tested on the 2025-26 season and this season, these players scored a little below projection on average, but leaving them out or marking them down picked worse lineups because most bounce back. If you know a player's role has shrunk, tick Leave out and rebuild.

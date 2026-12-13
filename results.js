@@ -14,12 +14,13 @@ export function loadResults() { try { return JSON.parse(localStorage.getItem(KEY
 export function saveResults(list) { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* storage unavailable */ } }
 
 // Chance a lineup beats a cash line. Corrects for lineups projecting a little high on average and for real scores
-// spreading a little wider than predicted (both measured on past NBA nights; cricket gets a wider margin).
-const CAL = { nba: { bias: 0.014, scale: 1.12 }, cricket: { bias: 0.03, scale: 1.2 } };
+// spreading a little wider than predicted. NBA values re-measured in Dec 2026 on the 2025-26 season and this season
+// (1,423 single games, 181 full nights); cricket keeps a wider margin.
+const CAL = { nba: { single: { bias: 0, scale: 1.06 }, classic: { bias: 0.022, scale: 1.08 } }, cricket: { bias: 0.03, scale: 1.2 } };
 const Phi = (z) => 0.5 * (1 + erf(z / Math.SQRT2));
 function erf(x) { const t = 1 / (1 + 0.3275911 * Math.abs(x)); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; }
 export function lineupOutlook(L, sport, type) {
-  const c = CAL[sport];
+  const c = CAL[sport][type] || CAL[sport].classic || CAL[sport];
   const mean = L.proj * (1 - c.bias);
   const sd = Math.sqrt(L.players.reduce((a, p) => a + (p.sd * (p.slot === "CAPTAIN" ? 1.5 : 1)) ** 2, 0)) * c.scale;
   // 1v1: you vs one opponent whose lineup averages `opp` and swings about as much as yours, partly in step with yours

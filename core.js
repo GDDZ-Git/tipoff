@@ -137,7 +137,8 @@ function leagueAverages(rows) {
 }
 
 // Walk through history once. Produces feature rows for every past player-game and the final states.
-export function buildHistory(rows) {
+export function buildHistory(rows, opts = {}) {
+  const countAbsent = opts.countAbsent ?? true;
   const players = new Map(), teams = new Map();
   const { bySeason: league, games: allowedGames } = leagueAverages(rows);
   const prevSeason = new Map();                       // pid|season -> average of previous season
@@ -168,6 +169,16 @@ export function buildHistory(rows) {
       const s = snaps[k];
       if (r.dnp && s.daysOff <= 21 && s.ewmMin >= 12) missing.set(r.gid + "|" + r.team, (missing.get(r.gid + "|" + r.team) || 0) + s.ewmMin);
     });
+    // ...including teammates who are left out of the box score altogether (usually injured), as on a Draftstars "O" tag
+    if (countAbsent) {
+      const inBox = new Set(todays.map(r => r.pid)), gameOf = new Map();
+      for (const r of todays) if (!gameOf.has(r.team)) gameOf.set(r.team, r.gid);
+      for (const [t, gid] of gameOf) for (const pid of roster.get(t) || []) {
+        if (inBox.has(pid)) continue;
+        const s = players.get(pid)?.snapshot(todays[0].season, day);
+        if (s && s.daysOff <= 21 && s.ewmMin >= 12) missing.set(gid + "|" + t, (missing.get(gid + "|" + t) || 0) + s.ewmMin);
+      }
+    }
     todays.forEach((r, k) => {
       feats.push(makeFeatureRow({
         snap: snaps[k], team: teamSnap.get(r.team), opp: teamSnap.get(r.opp), league: league[r.season] || league[r.season - 1],
@@ -180,7 +191,11 @@ export function buildHistory(rows) {
     for (const r of todays) {
       if (r.played) ps(r.pid).update(r);
       const p = ps(r.pid);
-      if (p.team !== r.team) { roster.get(p.team)?.delete(r.pid); if (!roster.has(r.team)) roster.set(r.team, new Set()); roster.get(r.team).add(r.pid); }
+      if (p.team !== r.team) {
+        roster.get(p.team)?.delete(r.pid); if (!roster.has(r.team)) roster.set(r.team, new Set()); roster.get(r.team).add(r.pid);
+        // traded: the old team's games after he left aren't games he missed
+        if (p.team != null) { while (p.apps.length && p.apps[p.apps.length - 1].absent) p.apps.pop(); p.missStreak = 0; }
+      }
       p.team = r.team; p.pos = r.pos; p.name = r.name;
       p.teamGame({ played: r.played, min: r.min, injured: r.injured, day: r.day }); here.add(r.pid);
     }

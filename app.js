@@ -33,7 +33,10 @@ function showStatus() {
   const age = S.latest ? (Date.parse(nyDate()) - Date.parse(S.latest)) / 86400000 : 0;
   let t = `NBA stats to ${S.latest}`;
   if (S.cric) t += `, cricket to ${S.cric.latest}`;
-  setStatus(t + (age > 2 ? ". NBA stats look out of date." : ""), age > 2 ? "warn" : "ok");
+  // Tonight's slate (US date) should have last night's games in the stats. If not, players just back from injury,
+  // minutes drops and DNPs from last night are invisible, so Safe picks can't catch them.
+  const warn = age >= 2 ? `. Last night's NBA games aren't in the stats yet, so last-night injury returns and minutes changes won't be picked up. Check again in a few hours.` : "";
+  setStatus(t + warn, age >= 2 ? "warn" : "ok");
 }
 const money = (v) => "$" + Math.round(v).toLocaleString("en-AU");
 const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
