@@ -87,11 +87,11 @@ class PlayerState {
   teamGame(app) {
     this.apps.push(app); if (this.apps.length > 5) this.apps.shift();
     if (!app.played) { this.missStreak++; return; }
-    // A layoff is 4+ team games missed in a row, or 12+ days between games in-season (catches players who were
-    // traded or left out of the box scores while injured, where the missed games can't be counted directly)
+    // A layoff is 4+ team games missed in a row. For a player's first game with a new team, his old team's missed
+    // games were dropped, so judge by the gap instead: 12+ days in-season (an NBA team plays every ~2.2 days)
     const gap = this.lastPlayed != null ? app.day - this.lastPlayed : 0;
     this.lastPlayed = app.day;
-    const daysOut = gap >= 12 && gap <= 120 ? Math.round(gap / 2.2) : 0;
+    const daysOut = app.newTeam && gap >= 12 && gap <= 120 ? Math.round(gap / 2.2) : 0;
     if (this.missStreak >= 4 || daysOut >= 4) { this.layoff = Math.max(this.missStreak, daysOut); this.gamesBack = 1; }
     else if (this.gamesBack) { this.gamesBack++; if (this.gamesBack > 10) { this.gamesBack = 0; this.layoff = 0; } }
     this.missStreak = 0;
@@ -199,10 +199,10 @@ export function buildHistory(rows, opts = {}) {
       if (p.team !== r.team) {
         roster.get(p.team)?.delete(r.pid); if (!roster.has(r.team)) roster.set(r.team, new Set()); roster.get(r.team).add(r.pid);
         // traded: the old team's games after he left aren't games he missed
-        if (p.team != null) { while (p.apps.length && p.apps[p.apps.length - 1].absent) p.apps.pop(); p.missStreak = 0; }
+        if (p.team != null) { while (p.apps.length && p.apps[p.apps.length - 1].absent) p.apps.pop(); p.missStreak = 0; p.newTeam = true; }
       }
       p.team = r.team; p.pos = r.pos; p.name = r.name;
-      p.teamGame({ played: r.played, min: r.min, injured: r.injured, day: r.day }); here.add(r.pid);
+      p.teamGame({ played: r.played, min: r.min, injured: r.injured, day: r.day, newTeam: p.newTeam }); here.add(r.pid); p.newTeam = false;
     }
     // Injured and inactive players are often left out of the box score entirely. Count those team games as missed,
     // so a player coming back from weeks out doesn't look like he "played 5 of his last 5".
@@ -441,7 +441,7 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
       note = `no ${hist.leagueName || "NBA"} history found - using Draftstars average`;
     }
     if (sp.out) proj = 0;
-    const safety = nbaSafety(sp, p, day, (hist.gameMinutes || 48) / 48);
+    const safety = nbaSafety(sp, p, day, (hist.gameMinutes || 48) / 48, hist.maxGap || 10);
     const sd = sp.out ? 0 : model.sdOf(proj, f?.sd10);
     return { ...sp, pid, team: team || "", opp: opp || "", proj, sd, f, note, info, safety };
   });
@@ -466,7 +466,7 @@ export const RISK_TAGS = ["O", "OUT", "Q", "D", "GTD", "DTD", "P", "INJ", "NS"];
 const TAG_WORD = { O: "ruled out", OUT: "ruled out", Q: "questionable", D: "doubtful", GTD: "a game-time decision", DTD: "day-to-day",
                    P: "probable (carrying an injury)", INJ: "injured", NS: "not starting / uncertain" };
 export const SAFE_MIN = 16;                             // minutes per team game over his last 5
-export function nbaSafety(sp, p, day, scale = 1) {
+export function nbaSafety(sp, p, day, scale = 1, maxGap = 10) {   // maxGap: days since his team's last game (NBL has bye rounds)
   const tags = String(sp.status || "").split(/\s+/).filter(Boolean);
   const risk = tags.find(t => RISK_TAGS.includes(t));
   if (risk || sp.out) return { safe: false, reason: `Draftstars lists him as ${TAG_WORD[risk] || "out"}` };
@@ -482,7 +482,7 @@ export function nbaSafety(sp, p, day, scale = 1) {
   const lastDay = apps[apps.length - 1].day, gap = day - lastDay;
   const summary = `played ${played} of his last ${apps.length} games, ${Math.round(minPerGame)} minutes a game`;
   if (starter) return { safe: true, reason: `Draftstars has him ${tags.includes("S") ? "starting" : "expected to start"}; ${summary}`, summary };
-  if (gap > 10) return { safe: false, reason: `hasn't played for ${gap} days, so his minutes are uncertain`, summary };
+  if (gap > maxGap) return { safe: false, reason: `hasn't played for ${gap} days, so his minutes are uncertain`, summary };
   if (!apps[apps.length - 1].played) return { safe: false, reason: `didn't play in his team's last game (${summary})`, summary };
   if (played < apps.length - 1) return { safe: false, reason: `missed ${apps.length - played} of his team's last ${apps.length} games`, summary };
   if (minPerGame < SAFE_MIN * scale) return { safe: false, reason: `only ${Math.round(minPerGame)} minutes a game lately, so a DNP is a real risk`, summary };

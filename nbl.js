@@ -28,7 +28,7 @@ export function nblRows(data) {
 export function buildNbl(data) {
   const rows = nblRows(data);
   const hist = buildHistory(rows);
-  hist.gameMinutes = NBL_GAME_MINUTES; hist.leagueName = "NBL";
+  hist.gameMinutes = NBL_GAME_MINUTES; hist.leagueName = "NBL"; hist.maxGap = 24;   // NBL teams can go 2+ weeks between games
   const model = trainModel(hist.feats);
   return { hist, model, latest: data.latest, rows };
 }
