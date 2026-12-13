@@ -246,7 +246,7 @@ function renderMain() {
             <td><input type="checkbox" data-act="lock" data-name="${esc(p.name)}" ${c.locked.includes(p.name) ? "checked" : ""} ${p.out ? "disabled" : ""} aria-label="Lock ${esc(p.name)}"></td>
             <td><input type="checkbox" data-act="excl" data-name="${esc(p.name)}" ${c.excluded.includes(p.name) ? "checked" : ""} ${p.out ? "disabled" : ""} aria-label="Leave out ${esc(p.name)}"></td>
             ${c.safeOnly ? `<td>${p.safety && !p.safety.safe && !p.out ? `<input type="checkbox" data-act="allow" data-name="${esc(p.name)}" ${c.allowed.includes(p.name) ? "checked" : ""} aria-label="Allow ${esc(p.name)} anyway">` : ""}</td>` : ""}
-            <td><button class="link" data-act="player" data-name="${esc(p.name)}">${esc(p.name)}</button> <small>${esc(p.positions.join("/"))}</small></td>
+            <td><button class="link" data-act="player" data-name="${esc(p.name)}">${esc(p.name)}</button> <small>${esc(p.positions.join("/"))}</small>${p.info?.minutesDown ? ` <span class="mdown" title="Last ${p.info.minutesDown.games.length === 2 ? "two games" : "game"}: ${p.info.minutesDown.games.map(g => g.min).join(" and ")} minutes, usually ${p.info.minutesDown.usual}">Minutes down</span>` : ""}</td>
             <td>${esc(p.team)}${p.teamGuess ? "?" : ""}${p.opp ? " v " + esc(p.opp) : ""}</td><td>${esc(p.status)}</td>${c.type === "cricket" ? `<td class="n">${Math.round(p.pPlay * 100)}%</td>` : ""}
             <td class="n">${money(p.salary)}</td><td class="n">${p.out ? "Out" : f1(p.proj)}</td>
             <td class="n">${p.out ? "" : f1(p.proj / p.salary * 1000)}</td><td class="n">${inCount.get(p.name) || ""}</td>
@@ -373,7 +373,7 @@ function lineupCard(c, L, k, plan) {
       <span class="range">Likely ${Math.round(o.low)}–${Math.round(o.high)}</span>
     </div>
     ${L.players.map(p => `
-      <button class="prow ${p.slot === "CAPTAIN" ? "captain" : ""}" data-act="player" data-name="${esc(p.name)}" data-lineup="${k}">
+      <button class="prow ${p.slot === "CAPTAIN" ? "captain" : ""} ${p.info?.minutesDown ? "mdn" : ""}" data-act="player" data-name="${esc(p.name)}" data-lineup="${k}">
         <span class="slot">${p.slot === "CAPTAIN" ? "CAP" : p.slot}</span>
         <span class="pname">${esc(p.name)}<em>${esc(p.team)}</em></span>
         <span class="pnum"><b>${f1(p.proj)}</b><span>${money(p.salary)}</span></span>

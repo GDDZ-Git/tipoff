@@ -40,6 +40,10 @@ Paste any Draftstars cricket contest exactly like an NBA one. Tip-Off recognises
 
 The NBA model also looks at who should win. From each team's last 15 results it works out an expected winning margin (with 1.5 points for home court) and each team's share of the expected scoring. Players on the stronger team get a small boost, and big mismatches allow for starters sitting late in a blowout. Tested on the 2025-26 season and this season so far, it removed most of the model's tendency to underrate favourites (from about +0.9 points per player to +0.3) and, where it changed a single-game lineup, the new lineup outscored the old one 59% of the time. It's a small effect: it changes about one lineup in eight. For single games the contest header shows who recent results say should win.
 
+## Minutes down
+
+Players whose last game, or last two, were well below their usual minutes get a **Minutes down** warning on their lineup card, in the player table and in their rundown, with the opponent and final margin of those games so you can tell a blowout from a real role change. The warning doesn't change projections or picks: tested on the 2025-26 season and this season, these players scored a little below projection on average, but leaving them out or marking them down picked worse lineups because most bounce back. If you know a player's role has shrunk, tick Leave out and rebuild.
+
 ## 1v1 (head-to-head) chance
 
 Each lineup also shows its chance of beating a single opponent. **Typical 1v1 opponent** starts as a cautious estimate a little below the cash line. Once you've logged 1v1s, with the opponent's score entered as the line to beat, it switches to your real opponents' median. The calculation allows for both of you sharing players (most in single games). You need about 53% to break even, because Draftstars pays $3.80 on a $2 1v1.

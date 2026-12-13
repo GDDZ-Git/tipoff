@@ -27,6 +27,8 @@ export function shortReason(p, slate, ranks, isCaptain) {
   const bits = [];
   const vr = ranks.rank.get(p.name);
   if (isCaptain) bits.push("1.5× points as captain");
+  const md = p.info?.minutesDown;
+  if (md) bits.push(`minutes down: ${md.games.map(g => g.min).join(" and ")} vs his usual ${md.usual}`);
   if (vr && vr <= 5) bits.push(`#${vr} value on the slate`);
   if (p.info) {
     const parts = Object.entries(p.info.explain.parts).sort((a, b) => b[1] - a[1]);
@@ -86,6 +88,11 @@ export function rundown(p, slate, ranks, lineup, cap) {
   out.push(`He's ${seasonTxt}${prevTxt}. His last ${s.last5.length} games: ${s.last5.map(v => Math.round(v)).join(", ")}${trend}.`);
   const role = { confirmed: "Confirmed starter", expected: "Expected to start", bench: "Coming off the bench", unknown: "Starting lineups not out yet" }[p.info.starterSource];
   if (/(^|\s)(Q|GTD|D)(\s|$)/.test(p.status || "")) out.push(`Draftstars lists him as questionable. Check the news before lock, and re-paste if he's ruled out.`);
+  const md = p.info.minutesDown;
+  if (md) out.push(`<b>Minutes down:</b> ${md.games.map(g => `${g.min} v ${g.opp} (${g.margin >= 0 ? "won" : "lost"} by ${Math.abs(g.margin)})`).join(" and ")}, against his usual ${md.usual}. ` +
+    (md.blowout ? "Those were blowouts, which usually explains it, so expect normal minutes in a close game. "
+                : "Not explained by a blowout, so check the news: foul trouble, a minor knock or a rotation change. ") +
+    `In past seasons, players in this spot have mostly bounced back, so Tip-Off doesn't mark him down. If you know his role has shrunk, tick Leave out and rebuild.`);
   out.push(`${role}. He's been playing about ${Math.round(s.ewmMin)} minutes a night.` +
     (Math.abs(e.parts.role) >= 0.4 ? ` That's a change from his usual role, worth ${signed(e.parts.role)}.` : ""));
   if (p.opp && p.info.oppRank) {

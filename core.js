@@ -63,7 +63,8 @@ export function sampleStd(a) {
 
 class PlayerState {
   constructor() {
-    this.fpts = new EWM(5); this.mins = new EWM(4); this.fpm = new EWM(10); this.start = new EWM(5);
+    this.fpts = new EWM(5); this.mins = new EWM(4); this.fpm = new EWM(10); this.start = new EWM(5); this.minsSlow = new EWM(10);
+    this.recent = [];                                   // his last 3 games this season: minutes and the final margin
     this.last5 = []; this.last10 = []; this.season = null; this.seasonSum = 0; this.seasonN = 0; this.n = 0; this.lastDay = null;
     this.team = null; this.pos = "F"; this.name = "";
     this.apps = [];                                     // his last 5 team games: played or not, minutes
@@ -78,10 +79,13 @@ class PlayerState {
       daysOff: this.lastDay == null ? 30 : Math.min(60, day - this.lastDay),
       last5: [...this.last5],
       std10: sampleStd(this.last10),
+      recent: sameSeason ? [...this.recent] : [], usualMin: this.minsSlow.v,
     };
   }
   update(r) {
-    this.fpts.add(r.fpts); this.mins.add(r.min); this.fpm.add(r.fpts / Math.max(r.min, 1)); this.start.add(r.starter);
+    this.fpts.add(r.fpts); this.mins.add(r.min); this.minsSlow.add(r.min);
+    if (this.season !== r.season) this.recent = [];
+    this.recent.push({ min: r.min, margin: r.teamPts - r.oppPts, opp: r.opp, date: r.date }); if (this.recent.length > 3) this.recent.shift(); this.fpm.add(r.fpts / Math.max(r.min, 1)); this.start.add(r.starter);
     this.last5.push(r.fpts); if (this.last5.length > 5) this.last5.shift();
     this.last10.push(r.fpts); if (this.last10.length > 10) this.last10.shift();
     if (this.season !== r.season) { this.season = r.season; this.seasonSum = 0; this.seasonN = 0; }
@@ -380,7 +384,7 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
       const pos = p.pos in ranks ? p.pos : "F";
       info = { snap, pos, prevAvg: hist.prevSeason.get(pid + "|" + seasonNow),
                oppRank: opp ? ranks[pos].of[opp] : null, rankN: ranks[pos].n,
-               teamOut: team ? (outNames.get(team) || []) : [], explain: model.explain(f.x),
+               teamOut: team ? (outNames.get(team) || []) : [], explain: model.explain(f.x), minutesDown: minutesDown(snap),
                starterSource: /(^|\s)S(\s|$)/.test(sp.status) ? "confirmed" : /(^|\s)ES(\s|$)/.test(sp.status) ? "expected" : (team && lineupsKnown.has(team) ? "bench" : "unknown") };
       if (!team) note = "team not matched";
     } else {
@@ -392,6 +396,20 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
     const sd = sp.out ? 0 : model.sdOf(proj, f?.sd10);
     return { ...sp, pid, team: team || "", opp: opp || "", proj, sd, f, note, info, safety };
   });
+}
+
+// ---------- minutes trend (shown as a warning, not used to change projections) ----------
+// Flags a player whose last one or two games were well below his usual minutes. Tested on the 2025-26 season and
+// this season: such players score a little below projection on average, but leaving them out or marking them down
+// picked worse lineups (most bounce back), so Tip-Off shows the sign and leaves the call to you.
+export function minutesDown(snap) {
+  const r = snap.recent, usual = snap.usualMin;
+  if (!r || r.length < 2 || !isFinite(usual) || usual < 15) return null;
+  const last = r[r.length - 1], prev = r[r.length - 2];
+  const two = (last.min + prev.min) / 2;
+  if (!(two <= usual - 6 || last.min <= usual - 9)) return null;
+  const games = (two <= usual - 6 ? [prev, last] : [last]).map(g => ({ min: Math.round(g.min), margin: g.margin, opp: g.opp, date: g.date }));
+  return { usual: Math.round(usual), games, blowout: games.every(g => Math.abs(g.margin) >= 20) };
 }
 
 // ---------- "Safe picks only": is this player very likely to play real minutes tonight? ----------
