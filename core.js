@@ -87,7 +87,12 @@ class PlayerState {
   teamGame(app) {
     this.apps.push(app); if (this.apps.length > 5) this.apps.shift();
     if (!app.played) { this.missStreak++; return; }
-    if (this.missStreak >= 4) { this.layoff = this.missStreak; this.gamesBack = 1; }
+    // A layoff is 4+ team games missed in a row, or 12+ days between games in-season (catches players who were
+    // traded or left out of the box scores while injured, where the missed games can't be counted directly)
+    const gap = this.lastPlayed != null ? app.day - this.lastPlayed : 0;
+    this.lastPlayed = app.day;
+    const daysOut = gap >= 12 && gap <= 120 ? Math.round(gap / 2.2) : 0;
+    if (this.missStreak >= 4 || daysOut >= 4) { this.layoff = Math.max(this.missStreak, daysOut); this.gamesBack = 1; }
     else if (this.gamesBack) { this.gamesBack++; if (this.gamesBack > 10) { this.gamesBack = 0; this.layoff = 0; } }
     this.missStreak = 0;
   }
