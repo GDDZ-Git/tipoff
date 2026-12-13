@@ -399,6 +399,69 @@ function h2hPanel(c, plan) {
   </section>`;
 }
 
+// ---------- pre-entry check: everything worth a second look before entering this lineup ----------
+// fail = a real reason not to enter as is; warn = worth checking the news first. Pure read-out: changes no picks.
+function lineupChecks(c, L) {
+  const out = [], add = (level, text) => out.push({ level, text });
+  const nm = (ps) => ps.map(p => p.name).join(", ");
+  const cric = c.type === "cricket";
+  const sc = sportOf(c) === "nbl" ? 40 / 48 : 1, m = (v) => Math.round(v * sc);
+  // 1. injury tags and Safe picks
+  const tagged = L.players.filter(p => /(^|\s)(O|OUT|Q|D|GTD|DTD|INJ|P|NS)(\s|$)/.test(p.status || ""));
+  if (tagged.length) add("fail", `Injury tag on ${tagged.map(p => `${p.name} (${p.status})`).join(", ")}`);
+  const unsafe = L.players.filter(p => p.safety && !p.safety.safe && !tagged.includes(p));
+  if (unsafe.length) add("fail", `Not safe picks (let back in by hand or Safe picks off): ${unsafe.map(p => `${p.name}, ${p.safety.reason}`).join("; ")}`);
+  if (!cric) {
+    // 2. back from injury
+    // first 3 games back: a problem (Safe picks leaves them out); games 4-6 back: worth a look
+    const back = L.players.filter(p => p.avail?.back), bw = (p) => `${p.name} (game ${p.avail.back.gamesBack + 1} back after missing ${p.avail.back.layoff})`;
+    const backF = back.filter(p => p.avail.back.gamesBack <= 3), backW = back.filter(p => p.avail.back.gamesBack > 3);
+    if (backF.length) add("fail", `Just back from injury: ${backF.map(bw).join(", ")}`);
+    if (backW.length) add("warn", `Recently back from injury: ${backW.map(bw).join(", ")}`);
+    if (!back.length) add("ok", "Nobody coming back from injury");
+    // 3. captain and core players locked into big minutes
+    const capP = L.players.find(p => p.slot === "CAPTAIN");
+    // a missed game (rest, a knock) is worth a look; short minutes are a real problem
+    const sev = (p) => p.core.missedOnly ? "warn" : "fail";
+    if (capP) capP.core && !capP.core.ok ? add(sev(capP), `Captain ${capP.name}: ${capP.core.reason}`) : add("ok", `Captain ${capP.name} plays big minutes every game`);
+    const line = coreThreshold(c);
+    const core = L.players.filter(p => p.slot !== "CAPTAIN" && p.salary >= line && p.core && !p.core.ok);
+    for (const level of ["fail", "warn"]) { const g = core.filter(p => sev(p) === level);
+      if (g.length) add(level, `Core player${g.length > 1 ? "s" : ""} (over ${money(line)}): ${g.map(p => `${p.name}, ${p.core.reason}`).join("; ")}`); }
+    if (!core.length) add("ok", `Players over ${money(line)} all play ${m(25)}+ minutes every game`);
+    // 4. everyone else: at least 20 minutes a game when he plays
+    const low = L.players.filter(p => p.avail && p.avail.minPlayed < 20 * sc && !unsafe.includes(p));
+    if (low.length) add("warn", `Under ${m(20)} minutes a game: ${low.map(p => `${p.name} (${Math.round(p.avail.minPlayed)})`).join(", ")}`);
+    else add("ok", `Everyone averages ${m(20)}+ minutes`);
+    const md = L.players.filter(p => p.info?.minutesDown);
+    if (md.length) add("warn", `Minutes down lately: ${nm(md)}`);
+    const noHist = L.players.filter(p => !p.info);
+    if (noHist.length) add("warn", `No stats found for ${nm(noHist)} (using Draftstars' average)`);
+    // 5. starting lineups announced?
+    if (!c.players.some(p => /(^|\s)(S|ES)(\s|$)/.test(p.status || ""))) add("warn", "No starting lineups on Draftstars yet: press Update player list closer to tip-off");
+  }
+  // 6. salary cap and stats freshness
+  if (!c.cap && c.type === "nblsingle") add("warn", `Salary cap not found in your paste, assumed ${money(capOf(c))}`);
+  if (sportOf(c) === "nba") {
+    const age = S.latest ? (Date.parse(nyDate()) - Date.parse(S.latest)) / 86400000 : 0;
+    age >= 2 ? add("fail", "Last night's NBA games aren't in the stats yet: check back in a few hours") : add("ok", "NBA stats are up to date");
+  } else if (sportOf(c) === "nbl") {
+    const teams = new Set(L.players.map(p => p.team));
+    const gap = (S.nbl?.missing || []).filter(([, h, a]) => teams.has(h) || teams.has(a));
+    gap.length ? add("fail", `NBL stats don't have ${gap.map(([, h, a]) => `${h} v ${a}`).join(", ")} yet`) : add("ok", "NBL stats have every recent game for these teams");
+  }
+  return out;
+}
+
+function checksBlock(c, L) {
+  const ch = lineupChecks(c, L), fails = ch.filter(x => x.level === "fail"), warns = ch.filter(x => x.level === "warn");
+  const head = fails.length ? `${fails.length} problem${fails.length > 1 ? "s" : ""} to fix before entering` : warns.length ? `Passed, ${warns.length} thing${warns.length > 1 ? "s" : ""} to check` : "All checks passed";
+  const items = [...fails, ...warns, ...ch.filter(x => x.level === "ok")];
+  return `<details class="checks ${fails.length ? "fail" : warns.length ? "warn" : "ok"}" ${fails.length ? "open" : ""}>
+    <summary>Pre-entry check: ${head}</summary>
+    <ul>${items.map(x => `<li class="${x.level}">${esc(x.text)}</li>`).join("")}</ul></details>`;
+}
+
 function lineupCard(c, L, k, plan) {
   const cap = capOf(c);
   const o = lineupOutlook(L, sportOf(c), c.type);
@@ -420,6 +483,7 @@ function lineupCard(c, L, k, plan) {
       </span>
       <span class="range">Likely ${Math.round(o.low)}–${Math.round(o.high)}</span>
     </div>
+    ${checksBlock(c, L)}
     ${L.players.map(p => `
       <button class="prow ${p.slot === "CAPTAIN" ? "captain" : ""} ${p.info?.minutesDown || p.coreWarn ? "mdn" : ""}" data-act="player" data-name="${esc(p.name)}" data-lineup="${k}">
         <span class="slot">${p.slot === "CAPTAIN" ? "CAP" : p.slot}</span>

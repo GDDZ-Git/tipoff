@@ -48,6 +48,14 @@ Stats come from the nblR data (github.com/JaseZiv/nblr_data), which updates once
 
 The NBA model also looks at who should win. From each team's last 15 results it works out an expected winning margin (with 1.5 points for home court) and each team's share of the expected scoring. Players on the stronger team get a small boost, and big mismatches allow for starters sitting late in a blowout. Tested on the 2025-26 season and this season so far, it removed most of the model's tendency to underrate favourites (from about +0.9 points per player to +0.3) and, where it changed a single-game lineup, the new lineup outscored the old one 59% of the time. It's a small effect: it changes about one lineup in eight. For single games the contest header shows who recent results say should win.
 
+## Pre-entry check
+
+Every lineup card has a **Pre-entry check** that lists anything worth a second look before you enter. It doesn't change any picks.
+
+- **Problems (red):** an injury tag; a player who isn't a safe pick (let back in by hand, or Safe picks off); a player in his first 3 games back from injury, or about to play his first; a captain or core player with short minutes; last night's games missing from the stats.
+- **Things to check (amber):** a core player or captain who missed one of his team's last 5 games (often rest); 4-6 games back from injury; anyone under 20 minutes a game (17 NBL); Minutes down; no starting lineups on Draftstars yet; an NBL single-game cap that wasn't in your paste.
+- **Passed (grey ticks):** what was checked and came out fine.
+
 ## Core players: 25+ minutes
 
 Players priced above the average lineup slot (for example $11,111 on a 9-player $100k night) count as core picks. With **Core players 25+ min** on, a core player is only used if he played every one of his team's last 5 games, averaged 25+ minutes (21 for 40-minute NBL games), had no game under 20 minutes (17 NBL) in his last 3, has no Minutes down warning, and isn't in his first 5 games back from a layoff. Cheaper players only need to pass the normal Safe picks rules.

@@ -446,7 +446,11 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
     const sd = sp.out ? 0 : model.sdOf(proj, f?.sd10);
     const scale = (hist.gameMinutes || 48) / 48;
     const core = p ? coreCheck({ apps: p.apps, layoff: p.layoff, gamesBack: p.gamesBack, md: info?.minutesDown }, scale) : { ok: false, reason: "no recent games on record" };
-    return { ...sp, pid, team: team || "", opp: opp || "", proj, sd, f, note, info, safety, core };
+    // recent availability, for the pre-entry check: minutes per game played over his team's last 5, games missed, layoff
+    const pl = p ? p.apps.filter(a => a.played) : [];
+    const avail = p ? { minPlayed: pl.length ? pl.reduce((a, x) => a + x.min, 0) / pl.length : 0, missed: p.apps.length - pl.length, games: p.apps.length,
+                        back: p.missStreak >= 4 ? { layoff: p.missStreak, gamesBack: 0 } : p.layoff >= 4 && p.gamesBack >= 1 && p.gamesBack <= 5 ? { layoff: p.layoff, gamesBack: p.gamesBack } : null, scale } : null;
+    return { ...sp, pid, team: team || "", opp: opp || "", proj, sd, f, note, info, safety, core, avail };
   });
 }
 
@@ -477,6 +481,8 @@ export function nbaSafety(sp, p, day, scale = 1, maxGap = 10) {   // maxGap: day
   // First three games back after missing 4+ team games: minutes are often limited. Tested on 2025-26 and this season,
   // regulars in this spot played under 15 minutes twice as often (15% vs 7%) and had a 15-point-short night 18% of the
   // time vs 11%. Applies even when Draftstars has him starting.
+  // About to play his first game after missing 4+ in a row (a "starting" tag doesn't make that safe)
+  if (p && p.missStreak >= 4) return { safe: false, reason: `would be his first game back after missing ${p.missStreak} in a row` };
   if (p && p.layoff >= 4 && p.gamesBack >= 1 && p.gamesBack <= 3)
     return { safe: false, reason: `only ${p.gamesBack} game${p.gamesBack > 1 ? "s" : ""} back after missing ${p.layoff} in a row, so his minutes may be limited` };
   if (!p || !p.apps?.length) return starter ? { safe: true, reason: "Draftstars has him starting" } : { safe: false, reason: "no recent games on record" };
@@ -505,7 +511,7 @@ export function coreCheck(q, scale = 1) {
   const apps = q?.apps || [];
   if (apps.length < 3) return { ok: false, reason: "not enough recent games to trust his minutes" };
   const missed = apps.filter(a => !a.played).length;
-  if (missed) return { ok: false, reason: `missed ${missed} of his team's last ${apps.length} games` };
+  if (missed) return { ok: false, reason: `missed ${missed} of his team's last ${apps.length} games`, missedOnly: true };
   const avg = apps.reduce((a, x) => a + x.min, 0) / apps.length;
   if (avg < CORE_MIN * scale) return { ok: false, reason: `averaging ${Math.round(avg)} minutes lately, under ${Math.round(CORE_MIN * scale)}` };
   const short = apps.slice(-3).find(a => a.min < CORE_FLOOR * scale);
