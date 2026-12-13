@@ -1,10 +1,10 @@
 // Read a Draftstars player list: either text copied from a contest's lineup page, or a CSV file.
-import { normTeam } from "./core.js";
+import { normTeam, NBL_CODES } from "./core.js";
 
-const SLOTS = ["PG", "SG", "SF", "PF", "C", "BAT", "BOW"];
+const SLOTS = ["PG", "SG", "SF", "PF", "C", "BAT", "BOW", "GRD", "FWD", "CTR"];
 const STATUS_RE = /^(S|ES|O|OUT|Q|GTD|D|P|NS|INJ|IN)$/;
 const GAME_RE = /^([A-Z]{2,4})\s*(@|VS\.?|V)\s*([A-Z]{2,4})(\s*\[([A-Z]{2,4})\])?$/i;   // optional [TEAM] = his own team
-const POS_RE = /^(PG|SG|SF|PF|C|G|F|BAT|BOW|AR|ALL|WK)(\s*[\/(,]\s*(PG|SG|SF|PF|C|G|F|BAT|BOW|AR|ALL|WK)\)?)*$/;
+const POS_RE = /^(PG|SG|SF|PF|C|G|F|BAT|BOW|AR|ALL|WK|GRD|FWD|CTR)(\s*[\/(,]\s*(PG|SG|SF|PF|C|G|F|BAT|BOW|AR|ALL|WK|GRD|FWD|CTR)\)?)*$/;
 const SALARY_RE = /^\$\s?\d{1,3}(,\d{3})*$|^\$\d+$/;
 const OUT_CODES = ["O", "OUT", "INJ"];
 
@@ -58,9 +58,11 @@ export function parsePastedText(text) {
   }
   const cricket = players.some(p => p.positions.includes("BAT") || p.positions.includes("BOW"));
   const single = /(^|\n)\s*FLEX\s*(\n|$)/i.test(text) || /CAP\s*\n\s*0 of 1/i.test(text);
-  const title = (lines.find(l => /^(NBA|BBL|T20|CRICKET|WBBL)\s/i.test(l) && !GAME_RE.test(l)) || "").trim();
-  const slotsM = text.match(/lineup\s*\(\s*\d+\s*\/\s*(\d+)\s*\)/i);   // Draftstars shows "Lineup (0/6)" etc.
-  return { players: dedupe(players), hint: cricket ? "cricket" : single ? "single" : null, title, slots: slotsM ? Number(slotsM[1]) : null };
+  const title = (lines.find(l => /^(NBA|NBL|BBL|T20|CRICKET|WBBL)\s/i.test(l) && !GAME_RE.test(l)) || "").trim();
+  const slotsM = text.match(/lineup\s*\(\s*\d+\s*\/\s*(\d+)\s*\)/i) || text.match(/(?:^|\n)\s*0\s*\/\s*(\d+)\s*(?:\n|$)/);   // "Lineup (0/6)", or "0/7" by Autofill
+  const capM = text.match(/SALARY CAP\s*\n?\s*\$\s?([\d,]+)/i);
+  return { players: dedupe(players), hint: cricket ? "cricket" : single ? "single" : null, sport: sportOfPlayers(players), title,
+           slots: slotsM ? Number(slotsM[1]) : null, cap: capM ? num(capM[1]) : null };
 }
 
 // CSV with a header row. Column names are matched loosely.
@@ -126,7 +128,16 @@ export function parseCSV(text) {
                    dsAvg: num(g("avg")), dsForm: num(g("form")) });
   }
   const cricket = players.some(p => p.positions.includes("BAT") || p.positions.includes("BOW"));
-  return { players: dedupe(players), hint: cricket ? "cricket" : null, title: "" };
+  return { players: dedupe(players), hint: cricket ? "cricket" : null, sport: sportOfPlayers(players), title: "" };
+}
+
+// NBL lists positions as GRD / FWD / CTR and uses NBL team codes
+function sportOfPlayers(players) {
+  if (players.some(p => p.positions.includes("BAT") || p.positions.includes("BOW"))) return "cricket";
+  if (players.some(p => p.positions.some(s => s === "GRD" || s === "FWD" || s === "CTR"))) return "nbl";
+  const teams = players.flatMap(p => [p.game?.home, p.game?.away]).filter(Boolean);
+  if (teams.length && teams.every(t => NBL_CODES.has(t))) return "nbl";
+  return null;
 }
 
 function dedupe(players) {
@@ -138,15 +149,21 @@ function dedupe(players) {
 export function prepareSlate(parsed, typeChoice = "auto") {
   const games = [...new Set(parsed.players.map(p => p.game.away + "@" + p.game.home))];
   let type = typeChoice;
-  const auto = parsed.hint === "cricket" ? "cricket" : parsed.hint === "single" || games.length === 1 ? "single" : "classic";
-  // The page's own slot count wins: 6 = Captain + 5, 9 = full night, 7 = cricket
-  const bySlots = { 6: "single", 9: "classic", 7: "cricket" }[parsed.slots];
+  const nbl = parsed.sport === "nbl" || typeChoice === "nbl" || typeChoice === "nblsingle";
+  const singleT = nbl ? "nblsingle" : "single", classicT = nbl ? "nbl" : "classic";
+  const auto = parsed.hint === "cricket" ? "cricket" : parsed.hint === "single" || games.length === 1 ? singleT : classicT;
+  // The page's own slot count wins: 6 = Captain + 5, 9 = NBA full night, 7 = NBL or cricket
+  const bySlots = { 6: singleT, 9: "classic", 7: nbl ? "nbl" : "cricket" }[parsed.slots];
   const detected = bySlots || (parsed.hint ? auto : null);
   let corrected = null;
   if (type === "auto") type = detected || auto;
   else if (detected && detected !== type) { corrected = { from: type, to: detected }; type = detected; }
+  if (type === "nbl" || type === "nblsingle") {        // NBA-style positions (from a CSV) -> NBL slots
+    const map = { PG: "GRD", SG: "GRD", SF: "FWD", PF: "FWD", C: "CTR" };
+    parsed.players.forEach(p => { p.positions = [...new Set(p.positions.map(s => map[s] || s))]; });
+  }
   let captainTab = false;
-  if (type === "single") {
+  if (type === "single" || type === "nblsingle") {
     // Draftstars shows Captain salaries (1.5x) by default. Base salaries are multiples of 10,
     // so if every salary is a multiple of 15 we're almost certainly looking at the Captain tab.
     const sal = parsed.players.map(p => p.salary).filter(isFinite);

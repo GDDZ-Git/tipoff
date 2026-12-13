@@ -354,8 +354,17 @@ const NBA_NAMES = { "ATLANTA HAWKS": "ATL", "BOSTON CELTICS": "BOS", "BROOKLYN N
   "SACRAMENTO KINGS": "SAC", "SAN ANTONIO SPURS": "SA", "TORONTO RAPTORS": "TOR", "UTAH JAZZ": "UTAH", "WASHINGTON WIZARDS": "WSH" };
 const NBA_NICK = Object.fromEntries(Object.entries(NBA_NAMES).map(([n, c]) => [n.split(" ").slice(-1)[0], c]));
 NBA_NICK.BLAZERS = "POR"; NBA_NICK["76ERS"] = "PHI";
+// NBL and BBL full names come first, so "Sydney Kings" isn't read as Sacramento or "Sydney Thunder" as Oklahoma City
+const OTHER_LEAGUES = { "ADELAIDE 36ERS": "ADL", "BRISBANE BULLETS": "BRI", "CAIRNS TAIPANS": "CNS", "ILLAWARRA HAWKS": "ILL",
+  "MELBOURNE UNITED": "MEL", "NEW ZEALAND BREAKERS": "NZL", "NZ BREAKERS": "NZL", "PERTH WILDCATS": "PER",
+  "SOUTH EAST MELBOURNE PHOENIX": "SEM", "S.E. MELBOURNE PHOENIX": "SEM", "SE MELBOURNE PHOENIX": "SEM", "SYDNEY KINGS": "SYD", "TASMANIA JACKJUMPERS": "TAS",
+  CAI: "CNS", NZB: "NZL", NZ: "NZL", BNE: "BRI", TJJ: "TAS", SEMP: "SEM",
+  "ADELAIDE STRIKERS": "ADS", "BRISBANE HEAT": "BRH", "HOBART HURRICANES": "HBH", "MELBOURNE RENEGADES": "MLR",
+  "MELBOURNE STARS": "MLS", "PERTH SCORCHERS": "PER", "SYDNEY SIXERS": "SYS", "SYDNEY THUNDER": "SYT" };
+export const NBL_CODES = new Set(["ADL", "BRI", "CNS", "ILL", "MEL", "NZL", "PER", "SEM", "SYD", "TAS"]);
 export const normTeam = (t) => {
   t = String(t || "").trim().toUpperCase().replace(/\s+/g, " ");
+  if (OTHER_LEAGUES[t]) return OTHER_LEAGUES[t];
   if (TEAM_ALIASES[t]) return TEAM_ALIASES[t];
   if (NBA_NAMES[t]) return NBA_NAMES[t];
   if (t.includes(" ") && NBA_NICK[t.split(" ").slice(-1)[0]]) return NBA_NICK[t.split(" ").slice(-1)[0]];
@@ -419,15 +428,15 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
       const pos = p.pos in ranks ? p.pos : "F";
       info = { snap, pos, prevAvg: hist.prevSeason.get(pid + "|" + seasonNow),
                oppRank: opp ? ranks[pos].of[opp] : null, rankN: ranks[pos].n,
-               teamOut: team ? (outNames.get(team) || []) : [], explain: model.explain(f.x), minutesDown: minutesDown(snap),
+               teamOut: team ? (outNames.get(team) || []) : [], explain: model.explain(f.x), minutesDown: minutesDown(snap, (hist.gameMinutes || 48) / 48),
                starterSource: /(^|\s)S(\s|$)/.test(sp.status) ? "confirmed" : /(^|\s)ES(\s|$)/.test(sp.status) ? "expected" : (team && lineupsKnown.has(team) ? "bench" : "unknown") };
       if (!team) note = "team not matched";
     } else {
       proj = isFinite(sp.dsForm) && isFinite(sp.dsAvg) ? 0.5 * sp.dsAvg + 0.5 * sp.dsForm : (sp.dsAvg || 0);
-      note = "no NBA history found - using Draftstars average";
+      note = `no ${hist.leagueName || "NBA"} history found - using Draftstars average`;
     }
     if (sp.out) proj = 0;
-    const safety = nbaSafety(sp, p, day);
+    const safety = nbaSafety(sp, p, day, (hist.gameMinutes || 48) / 48);
     const sd = sp.out ? 0 : model.sdOf(proj, f?.sd10);
     return { ...sp, pid, team: team || "", opp: opp || "", proj, sd, f, note, info, safety };
   });
@@ -437,13 +446,13 @@ export function projectSlate(slatePlayers, hist, model, todayStr) {
 // Flags a player whose last one or two games were well below his usual minutes. Tested on the 2025-26 season and
 // this season: such players score a little below projection on average, but leaving them out or marking them down
 // picked worse lineups (most bounce back), so Tip-Off shows the sign and leaves the call to you.
-export function minutesDown(snap) {
+export function minutesDown(snap, scale = 1) {       // scale: game length vs 48 minutes (NBL games are 40)
   const r = snap.recent, usual = snap.usualMin;
-  if (!r || r.length < 2 || !isFinite(usual) || usual < 15) return null;
+  if (!r || r.length < 2 || !isFinite(usual) || usual < 15 * scale) return null;
   const last = r[r.length - 1], prev = r[r.length - 2];
   const two = (last.min + prev.min) / 2;
-  if (!(two <= usual - 6 || last.min <= usual - 9)) return null;
-  const games = (two <= usual - 6 ? [prev, last] : [last]).map(g => ({ min: Math.round(g.min), margin: g.margin, opp: g.opp, date: g.date }));
+  if (!(two <= usual - 6 * scale || last.min <= usual - 9 * scale)) return null;
+  const games = (two <= usual - 6 * scale ? [prev, last] : [last]).map(g => ({ min: Math.round(g.min), margin: g.margin, opp: g.opp, date: g.date }));
   return { usual: Math.round(usual), games, blowout: games.every(g => Math.abs(g.margin) >= 20) };
 }
 
@@ -452,7 +461,7 @@ export const RISK_TAGS = ["O", "OUT", "Q", "D", "GTD", "DTD", "P", "INJ", "NS"];
 const TAG_WORD = { O: "ruled out", OUT: "ruled out", Q: "questionable", D: "doubtful", GTD: "a game-time decision", DTD: "day-to-day",
                    P: "probable (carrying an injury)", INJ: "injured", NS: "not starting / uncertain" };
 export const SAFE_MIN = 16;                             // minutes per team game over his last 5
-export function nbaSafety(sp, p, day) {
+export function nbaSafety(sp, p, day, scale = 1) {
   const tags = String(sp.status || "").split(/\s+/).filter(Boolean);
   const risk = tags.find(t => RISK_TAGS.includes(t));
   if (risk || sp.out) return { safe: false, reason: `Draftstars lists him as ${TAG_WORD[risk] || "out"}` };
@@ -462,7 +471,7 @@ export function nbaSafety(sp, p, day) {
   // time vs 11%. Applies even when Draftstars has him starting.
   if (p && p.layoff >= 4 && p.gamesBack >= 1 && p.gamesBack <= 3)
     return { safe: false, reason: `only ${p.gamesBack} game${p.gamesBack > 1 ? "s" : ""} back after missing ${p.layoff} in a row, so his minutes may be limited` };
-  if (!p || !p.apps?.length) return starter ? { safe: true, reason: "Draftstars has him starting" } : { safe: false, reason: "no recent NBA games on record" };
+  if (!p || !p.apps?.length) return starter ? { safe: true, reason: "Draftstars has him starting" } : { safe: false, reason: "no recent games on record" };
   const apps = p.apps, played = apps.filter(a => a.played).length;
   const minPerGame = apps.reduce((a, x) => a + (x.played ? x.min : 0), 0) / apps.length;
   const lastDay = apps[apps.length - 1].day, gap = day - lastDay;
@@ -471,7 +480,7 @@ export function nbaSafety(sp, p, day) {
   if (gap > 10) return { safe: false, reason: `hasn't played for ${gap} days, so his minutes are uncertain`, summary };
   if (!apps[apps.length - 1].played) return { safe: false, reason: `didn't play in his team's last game (${summary})`, summary };
   if (played < apps.length - 1) return { safe: false, reason: `missed ${apps.length - played} of his team's last ${apps.length} games`, summary };
-  if (minPerGame < SAFE_MIN) return { safe: false, reason: `only ${Math.round(minPerGame)} minutes a game lately, so a DNP is a real risk`, summary };
+  if (minPerGame < SAFE_MIN * scale) return { safe: false, reason: `only ${Math.round(minPerGame)} minutes a game lately, so a DNP is a real risk`, summary };
   return { safe: true, reason: summary, summary };
 }
 

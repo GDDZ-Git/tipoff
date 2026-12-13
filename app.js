@@ -3,7 +3,8 @@ import { decompress as zstd } from "./fzstd.mjs";
 import highsLoader from "./highs.mjs";
 import { COLUMNS, DATA_URL, cleanRows, buildHistory, trainModel, projectSlate, expectedMargin } from "./core.js";
 import { parsePastedText, parseCSV, prepareSlate, textFromClipboardHtml } from "./parse.js";
-import { bestLineups, RULES } from "./optimize.js";
+import { bestLineups, RULES, isSingle } from "./optimize.js";
+import { NBL_DATA_URL, buildNbl } from "./nbl.js";
 import { valueRanks, shortReason, rundown, factors } from "./explain.js";
 import { CRICKET_DATA_URL, buildCricketHistory, trainCricket, projectCricket, normCricTeam } from "./cricket.js";
 import { cricketShort, cricketRundown, cricketFactors } from "./cricket-explain.js";
@@ -14,7 +15,7 @@ import { loadResults, saveResults, lineupOutlook, learnedCashLine, learnedOppone
 
 const $ = (s) => document.querySelector(s);
 const STORE = "tipoff.contests.v1";
-const S = { view: "contest", results: loadResults(), rfilter: "all", hist: null, model: null, highs: null, latest: null, contests: [], current: null, cric: null, cricModel: null, cricP: null };
+const S = { view: "contest", results: loadResults(), rfilter: "all", hist: null, model: null, highs: null, latest: null, contests: [], current: null, cric: null, cricModel: null, cricP: null, nbl: null, nblP: null };
 const sydDate = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(new Date());
 
 // Cricket stats load only when the first cricket contest is added
@@ -33,18 +34,32 @@ function showStatus() {
   const age = S.latest ? (Date.parse(nyDate()) - Date.parse(S.latest)) / 86400000 : 0;
   let t = `NBA stats to ${S.latest}`;
   if (S.cric) t += `, cricket to ${S.cric.latest}`;
+  if (S.nbl) t += `, NBL to ${S.nbl.latest}`;
   // Tonight's slate (US date) should have last night's games in the stats. If not, players just back from injury,
   // minutes drops and DNPs from last night are invisible, so Safe picks can't catch them.
   const warn = age >= 2 ? `. Last night's NBA games aren't in the stats yet, so last-night injury returns and minutes changes won't be picked up. Check again in a few hours.` : "";
   setStatus(t + warn, age >= 2 ? "warn" : "ok");
+}
+// NBL stats load only when the first NBL contest is added (built daily by .github/workflows/nbl-data.yml)
+function ensureNbl() {
+  if (!S.nblP) S.nblP = (async () => {
+    const res = await fetch(NBL_DATA_URL, { cache: "no-cache" });
+    if (!res.ok) throw new Error("couldn't load the NBL stats (data/nbl.json)");
+    S.nbl = buildNbl(await res.json());
+    showStatus();
+  })();
+  return S.nblP;
 }
 const money = (v) => "$" + Math.round(v).toLocaleString("en-AU");
 const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const nyDate = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
 
-const sportOf = (c) => c.type === "cricket" ? "cricket" : "nba";
-const KIND = { classic: "NBA full night", single: "NBA single game", cricket: "BBL cricket" };
+const sportOf = (c) => c.type === "cricket" ? "cricket" : c.type === "nbl" || c.type === "nblsingle" ? "nbl" : "nba";
+const KIND = { classic: "NBA full night", single: "NBA single game", cricket: "BBL cricket", nbl: "NBL", nblsingle: "NBL single game" };
+// Basketball stats and today's date for a contest: NBA games are dated in New York, NBL games in Australia
+const ball = (c) => sportOf(c) === "nbl" ? { hist: S.nbl?.hist, model: S.nbl?.model, date: sydDate() } : { hist: S.hist, model: S.model, date: nyDate() };
+const capOf = (c) => (c.cap >= 30000 && c.cap <= 200000 ? c.cap : null) || RULES[c.type].cap;
 const LONG_TEAM = { MLR: "Melbourne Renegades", MLS: "Melbourne Stars", PER: "Perth Scorchers", SYS: "Sydney Sixers", SYT: "Sydney Thunder",
   ADS: "Adelaide Strikers", BRH: "Brisbane Heat", HBH: "Hobart Hurricanes" };
 
@@ -112,6 +127,7 @@ async function makeContest(cfg) {
     slate.players.forEach(p => { p.game = { home: normCricTeam(p.game.home), away: normCricTeam(p.game.away) }; if (p.team) p.team = normCricTeam(p.team); });
     if (!S.cric) { setStatus("Loading cricket stats…"); await ensureCricket(); }
   }
+  if ((slate.type === "nbl" || slate.type === "nblsingle") && !S.nbl) { setStatus("Loading NBL stats…"); await ensureNbl(); }
   const c = { id: cfg.id || String(Date.now()), created: cfg.created || Date.now(), input: cfg.input, typeChoice: cfg.typeChoice,
               minDiff: cfg.minDiff, locked: cfg.locked || [], excluded: cfg.excluded || [], count: cfg.count || 3,
               safeOnly: cfg.safeOnly !== false, allowed: cfg.allowed || [], cashLine: cfg.cashLine ?? null, oppScore: cfg.oppScore ?? null, h2hCount: cfg.h2hCount ?? 4, h2hStake: cfg.h2hStake ?? 2,
@@ -125,11 +141,14 @@ async function makeContest(cfg) {
 
 function prettyTitle(slate) {
   if (slate.title) return slate.title.replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase())
-    .replace(/^Nba/, "NBA").replace(/^Bbl/, "BBL").replace(/^Wbbl/, "WBBL").replace(/ V /g, " v ").replace(/(\d)-Man\b/g, "$1-Man");
+    .replace(/^Nba/, "NBA").replace(/^Nbl/, "NBL").replace(/^Bbl/, "BBL").replace(/^Wbbl/, "WBBL").replace(/ V /g, " v ").replace(/(\d)-Man\b/g, "$1-Man");
   const g = slate.players[0]?.game;
-  const pair = g ? (g.homeUnknown ? `${g.away} v ${g.home}` : slate.type === "cricket" ? `${g.home} v ${g.away}` : `${g.away} @ ${g.home}`) : "";
+  const nbl = slate.type === "nbl" || slate.type === "nblsingle";
+  const pair = g ? (g.homeUnknown ? `${g.away} v ${g.home}` : slate.type === "cricket" || nbl ? `${g.home} v ${g.away}` : `${g.away} @ ${g.home}`) : "";
   if (slate.type === "cricket") return `BBL: ${pair}`;
   if (slate.type === "single") return `NBA: ${pair}`;
+  if (slate.type === "nblsingle") return `NBL: ${pair}`;
+  if (nbl) return slate.games.length === 1 ? `NBL: ${pair}` : `NBL: ${slate.games.length} games`;
   return `NBA full night: ${slate.games.length} games`;
 }
 // Old automatic names ("Full night: DENVER NUGGETS @ ...") are rebuilt; names you typed are kept
@@ -137,11 +156,11 @@ const isAutoLabel = (l) => !l || /^(Full night|Single game|Cricket): /.test(l);
 
 function solve(c) {
   if (c.type === "cricket") { const r = projectCricket(c.players, S.cric, S.cricModel, sydDate()); c.proj = r.players; c.cricMeta = r; }
-  else c.proj = projectSlate(c.players, S.hist, S.model, nyDate());
+  else { const b = ball(c); c.proj = projectSlate(c.players, b.hist, b.model, b.date); }
   // Safe picks only: leave out risky players unless you've allowed or locked them
   c.risky = c.proj.filter(p => p.safety && !p.safety.safe && !p.out && !c.allowed.includes(p.name) && !c.locked.includes(p.name)).map(p => p.name);
   const excluded = c.safeOnly ? [...new Set([...c.excluded, ...c.risky])] : c.excluded;
-  c.lineups = bestLineups(S.highs, c.proj, c.type, { n: c.count, minDiff: c.minDiff, locked: c.locked, excluded });
+  c.lineups = bestLineups(S.highs, c.proj, c.type, { n: c.count, minDiff: c.minDiff, locked: c.locked, excluded, cap: capOf(c) });
   c.ranks = valueRanks(c);
 }
 
@@ -177,13 +196,14 @@ function renderSidebar() {
   $("#contests").innerHTML = S.contests.length ? S.contests.map(c => `
     <button class="ctab" data-act="select" data-id="${c.id}" data-sport="${sportOf(c)}" aria-current="${S.view === "contest" && c.id === S.current}">
       <b>${esc(c.label)}</b>
-      <span>${{ classic: "Full night", single: "Single game", cricket: "Cricket" }[c.type]}${c.lineups[0] ? `, best ${f1(c.lineups[0].proj)}` : ""}</span>
+      <span>${{ classic: "Full night", single: "Single game", cricket: "Cricket", nbl: "NBL", nblsingle: "NBL single game" }[c.type]}${c.lineups[0] ? `, best ${f1(c.lineups[0].proj)}` : ""}</span>
     </button>`).join("") : `<p class="empty-list">Contests you add show up here.</p>`;
 }
 
 function scoreOf(r) {
   const vals = r.players.map(p => {
-    const v = r.sport === "cricket" ? (S.cric ? actualCricket(S.cric, p.id, r.gameDate) : null) : (S.hist ? actualNba(S.hist, p.pid, r.gameDate) : null);
+    const v = r.sport === "cricket" ? (S.cric ? actualCricket(S.cric, p.id, r.gameDate) : null)
+      : r.sport === "nbl" ? (S.nbl ? actualNba(S.nbl.hist, p.pid, r.gameDate) : null) : (S.hist ? actualNba(S.hist, p.pid, r.gameDate) : null);
     return v == null ? null : v * (p.slot === "CAPTAIN" ? 1.5 : 1);
   });
   const known = vals.filter(v => v != null).length;
@@ -195,6 +215,7 @@ function renderMain() {
   const m = $("#main");
   if (S.view === "results") {
     if (S.results.some(r => r.sport === "cricket") && !S.cric) ensureCricket().then(renderMain).catch(() => {});
+    if (S.results.some(r => r.sport === "nbl") && !S.nbl) ensureNbl().then(renderMain).catch(() => {});
     delete m.dataset.sport;
     m.innerHTML = renderResults(S.results, S.rfilter, scoreOf);
     return;
@@ -203,7 +224,7 @@ function renderMain() {
   if (!c) {
     delete m.dataset.sport;
     m.innerHTML = `<div class="empty"><h1>Paste a contest, get three lineups.</h1>
-      <div class="chips"><span class="chip nba">NBA</span><span class="chip cricket">BBL cricket</span></div>
+      <div class="chips"><span class="chip nba">NBA</span><span class="chip nbl">NBL</span><span class="chip cricket">BBL cricket</span></div>
       <p>Copy any contest's lineup page from Draftstars and paste it in. Tip-Off projects every player and picks the 3 best lineups under the cap.
          Click any player to see why he's in.</p>
       <button class="btn primary" data-act="add" ${S.highs ? "" : "disabled"}>+ Add a contest</button></div>`;
@@ -216,10 +237,10 @@ function renderMain() {
   m.dataset.sport = sportOf(c);
   const matchTxt = c.type === "cricket"
     ? `${LONG_TEAM[c.players[0].game.home] || c.players[0].game.home} v ${LONG_TEAM[c.players[0].game.away] || c.players[0].game.away}`
-    : c.games.length === 1 ? c.games[0].replace("@", " @ ") : `${c.games.length} games`;
+    : c.games.length === 1 ? (sportOf(c) === "nbl" ? c.games[0].split("@").reverse().join(" v ") : c.games[0].replace("@", " @ ")) : `${c.games.length} games`;
   m.innerHTML = `
     <div class="chead">
-      <div><span class="kicker">${esc(rules.label)}</span><h1>${esc(c.label)}</h1>
+      <div><span class="kicker">${esc(capOf(c) !== rules.cap ? rules.label.replace(/\$\d+k/, "$" + Math.round(capOf(c) / 1000) + "k") : rules.label)}</span><h1>${esc(c.label)}</h1>
         <p>${esc(matchTxt)}, ${c.players.length} players.${esc(favouriteTxt(c))}${c.captainTab ? " Captain prices were converted to base prices." : ""}</p>
         ${cashLineField(c)}</div>
       <div class="tools">
@@ -261,9 +282,10 @@ function renderMain() {
 
 // Single NBA game: who recent results say should win, and by roughly how much
 function favouriteTxt(c) {
-  if (c.type === "cricket" || c.games.length !== 1 || !S.hist) return "";
+  const b = ball(c);
+  if (c.type === "cricket" || c.games.length !== 1 || !b.hist) return "";
   const g = c.players[0]?.game; if (!g) return "";
-  const m = expectedMargin(S.hist, g.home, g.away, g.homeUnknown ? null : g.home, Math.floor(Date.parse(nyDate() + "T00:00:00Z") / 86400000));
+  const m = expectedMargin(b.hist, g.home, g.away, g.homeUnknown ? null : g.home, Math.floor(Date.parse(b.date + "T00:00:00Z") / 86400000));
   if (m == null) return "";
   return Math.abs(m) < 1.5 ? " On recent results it's close to even." : ` On recent results ${m > 0 ? g.home : g.away} should win by about ${Math.round(Math.abs(m))}.`;
 }
@@ -355,7 +377,7 @@ function h2hPanel(c, plan) {
 }
 
 function lineupCard(c, L, k, plan) {
-  const cap = RULES[c.type].cap;
+  const cap = capOf(c);
   const o = lineupOutlook(L, sportOf(c), c.type);
   const cl = cashLineOf(c), op = oppOf(c);
   const ch = cl ? o.chance(cl.value) : null;
@@ -395,7 +417,7 @@ function openPlayer(c, name, lineupIdx) {
   const base = c.proj.find(p => p.name === name);
   const p = L ? L.players.find(q => q.name === name) : { ...base, slot: null };
   const cric = c.type === "cricket";
-  const reasons = cric ? cricketRundown(p, c, c.ranks, L, RULES[c.type].cap) : rundown(p, c, c.ranks, L, RULES[c.type].cap);
+  const reasons = cric ? cricketRundown(p, c, c.ranks, L, capOf(c)) : rundown(p, c, c.ranks, L, capOf(c));
   if (base.safety && !base.out) reasons.splice(1, 0, base.safety.safe
     ? `<b>Safe pick:</b> ${esc(base.safety.reason)}.`
     : `<b>Not a safe pick:</b> ${esc(base.safety.reason)}.${c.safeOnly && c.risky.includes(base.name) ? " Safe picks only is leaving him out." : ""}`);
@@ -570,7 +592,7 @@ $("#e-save").addEventListener("click", () => {
   const o = lineupOutlook(L, sportOf(c), c.type), cl = cashLineOf(c), op = oppOf(c), format = $("#e-format").value;
   S.results.push({
     id: String(Date.now()) + Math.random().toString(36).slice(2, 6), created: Date.now(), contestId: c.id, key: L.names.join("|"),
-    gameDate: sportOf(c) === "cricket" ? sydDate() : nyDate(), sport: sportOf(c), type: c.type, format, contest: $("#e-contest").value.trim() || c.label,
+    gameDate: sportOf(c) === "nba" ? nyDate() : sydDate(), sport: sportOf(c), type: c.type, format, contest: $("#e-contest").value.trim() || c.label,
     fee, entries: n, proj: Math.round(L.proj * 10) / 10, sd: Math.round(o.sd * 10) / 10,
     chanceAtEntry: format === "h2h" ? (op ? Math.round(o.h2h(op.value) * 1000) / 1000 : null) : (cl ? Math.round(o.chance(cl.value) * 1000) / 1000 : null),
     cashLineAtEntry: format === "h2h" ? (op ? op.value : null) : (cl ? cl.value : null),

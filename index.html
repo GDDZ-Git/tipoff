@@ -18,13 +18,14 @@
     --g1: linear-gradient(135deg, #21c294 0%, #1e9fd0 100%);
     --g2: linear-gradient(135deg, #2b7de9 0%, #3b4fd0 100%);
     --neg: #e8457a; --warn-tint: #fff3e6;
-    --nba: #f2780d; --cricket: #2fba93;
+    --nba: #f2780d; --cricket: #2fba93; --nbl: #6a4bd8; --nbl-tint: #ece6ff;
     --sport: var(--nba); --sport-tint: #fff0e3;
     --body: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     --shadow: 0 2px 6px rgba(34, 27, 52, .05), 0 12px 32px -12px rgba(34, 27, 52, .16);
     --radius: 20px;
   }
   [data-sport=cricket] { --sport: var(--cricket); --sport-tint: var(--mint-tint); }
+  [data-sport=nbl] { --sport: var(--nbl); --sport-tint: var(--nbl-tint); }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 var(--body); -webkit-font-smoothing: antialiased; }
   button { font: inherit; cursor: pointer; color: inherit; }
@@ -82,11 +83,13 @@
   .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--ink); }
   .chip.nba { background: var(--peach); }
   .chip.cricket { background: var(--lime); }
+  .chip.nbl { background: var(--nbl-tint); }
   .empty .btn { padding: 12px 28px; font-size: 16px; }
 
   .chead { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; flex-wrap: wrap; margin-bottom: 22px; }
   .chead .kicker { display: inline-block; font-size: 12.5px; font-weight: 600; color: var(--ink); background: var(--peach); padding: 4px 12px; border-radius: 999px; margin-bottom: 10px; }
   [data-sport=cricket] .chead .kicker { background: var(--lime); }
+  [data-sport=nbl] .chead .kicker { background: var(--nbl-tint); }
   .chead h1 { font-weight: 700; font-size: 34px; letter-spacing: -.03em; line-height: 1.15; margin: 0; }
   .chead p { margin: 6px 0 0; color: var(--muted); font-size: 14.5px; }
   .tools { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -146,6 +149,7 @@
   .slot { align-self: center; grid-row: span 2; justify-self: start; font-size: 11.5px; font-weight: 700; color: var(--ink); background: var(--sky); border-radius: 999px; padding: 4px 0; width: 44px; text-align: center; }
   [data-sport=nba] .slot { background: #ffe9d6; }
   [data-sport=cricket] .slot { background: var(--lime); }
+  [data-sport=nbl] .slot { background: var(--nbl-tint); }
   .prow.captain .slot { background: var(--ink); color: #fff; }
   .pname { font-weight: 600; font-size: 15px; }
   .pname em { font-style: normal; color: var(--muted); font-weight: 500; font-size: 12.5px; margin-left: 6px; }
@@ -330,6 +334,8 @@
         <option value="auto">Work it out from the list</option>
         <option value="classic">NBA full-night: 9 players, $100k</option>
         <option value="single">NBA single-game: Captain + 5, $75k</option>
+        <option value="nbl">NBL: 3 guards, 3 forwards, 1 centre, $100k</option>
+        <option value="nblsingle">NBL single-game: Captain + 5</option>
         <option value="cricket">Cricket: 4 batters + 3 bowlers, $100k</option>
       </select></label>
     <label>Lineups differ by at least

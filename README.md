@@ -36,6 +36,14 @@ Paste any Draftstars cricket contest exactly like an NBA one. Tip-Off recognises
 - Lineups are the highest-projected ones from **safe players only**. Tested on 171 past NBA nights, deliberately picking "steadier" players didn't raise the cash rate, but cost about 2 points on average. The real risk to a cash is a player who doesn't play, and Safe picks handles that.
 - The chance-to-cash figures allow for lineups landing about 1.5% below projection on average and scores spreading about 12% wider than predicted (both measured on past NBA nights; cricket gets a wider margin).
 
+## NBL
+
+Copy an NBL contest's lineup page from Draftstars (or upload its Player CSV) the same way as NBA. Tip-Off spots NBL from the GRD / FWD / CTR positions and team codes, and builds either the 7-player format (3 guards, 3 forwards, 1 centre, $100k) or the single-game Captain + 5. The salary cap is read off the page.
+
+NBL uses the same model and pick rules as NBA: Safe picks, injury returns, Minutes down warnings, team strength and the 1v1 plan, with minute thresholds scaled for 40-minute games. Draftstars scores NBL the same way as NBA.
+
+Stats come from the nblR data (github.com/JaseZiv/nblr_data), which updates once a day in season. A GitHub Action (**Update NBL stats**) rebuilds `data/nbl.json` twice a day. The data is usually about a day behind, so the most recent round's games can be missing on game day: the status bar shows how current it is. Tested on 2025-26, the model's average miss was 6.6 points per player, against 6.9 for season averages and 7.0 for last-5 averages.
+
 ## Team strength
 
 The NBA model also looks at who should win. From each team's last 15 results it works out an expected winning margin (with 1.5 points for home court) and each team's share of the expected scoring. Players on the stronger team get a small boost, and big mismatches allow for starters sitting late in a blowout. Tested on the 2025-26 season and this season so far, it removed most of the model's tendency to underrate favourites (from about +0.9 points per player to +0.3) and, where it changed a single-game lineup, the new lineup outscored the old one 59% of the time. It's a small effect: it changes about one lineup in eight. For single games the contest header shows who recent results say should win.

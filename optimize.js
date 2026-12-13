@@ -3,7 +3,10 @@ export const RULES = {
   classic: { label: "NBA full-night (9 players, $100k)", cap: 100000, slots: { PG: 2, SG: 2, SF: 2, PF: 2, C: 1 }, maxPerTeam: 5 },
   single: { label: "NBA single-game (Captain + 5, $75k)", cap: 75000, captainMult: 1.5, flex: 5 },
   cricket: { label: "Cricket (4 batters + 3 bowlers, $100k)", cap: 100000, slots: { BAT: 4, BOW: 3 }, maxPerTeam: 6 },
+  nbl: { label: "NBL (3 guards, 3 forwards, 1 centre, $100k)", cap: 100000, slots: { GRD: 3, FWD: 3, CTR: 1 }, maxPerTeam: 5 },
+  nblsingle: { label: "NBL single-game (Captain + 5)", cap: 75000, captainMult: 1.5, flex: 5 },
 };
+export const isSingle = (type) => !!RULES[type]?.captainMult;
 
 function lpText(objTerms, constraints, binaries) {
   const wrap = (terms) => { const out = []; for (let i = 0; i < terms.length; i += 8) out.push(" " + terms.slice(i, i + 8).join(" ")); return out.join("\n"); };
@@ -15,11 +18,12 @@ function lpText(objTerms, constraints, binaries) {
 }
 
 // players: [{name, positions, salary, proj, team, out}] ; returns up to n lineups
-export function bestLineups(highs, players, type, { n = 3, minDiff = 2, locked = [], excluded = [] } = {}) {
+export function bestLineups(highs, players, type, { n = 3, minDiff = 2, locked = [], excluded = [], cap = null } = {}) {
+  const R = cap ? { ...RULES[type], cap } : RULES[type];       // the salary cap read off the Draftstars page wins
   const pool = players.map((p, i) => ({ ...p, i })).filter(p => !p.out && !excluded.includes(p.name) && isFinite(p.salary) && p.proj > 0);
   const lineups = [];
   for (let k = 0; k < n; k++) {
-    const res = type === "single" ? solveSingle(highs, pool, lineups, minDiff, locked) : solveClassic(highs, pool, lineups, minDiff, locked, RULES[type]);
+    const res = R.captainMult ? solveSingle(highs, pool, lineups, minDiff, locked, R) : solveClassic(highs, pool, lineups, minDiff, locked, R);
     if (!res) break;
     lineups.push(res);
   }
@@ -46,8 +50,8 @@ function solveClassic(highs, pool, previous, minDiff, locked, R) {
   return summarise(picks);
 }
 
-function solveSingle(highs, pool, previous, minDiff, locked) {
-  const R = RULES.single, m = R.captainMult;
+function solveSingle(highs, pool, previous, minDiff, locked, R = RULES.single) {
+  const m = R.captainMult;
   const obj = [], cons = [], bins = [];
   for (const p of pool) { obj.push([p.proj * m, `c${p.i}`], [p.proj, `f${p.i}`]); bins.push(`c${p.i}`, `f${p.i}`); cons.push([[[1, `c${p.i}`], [1, `f${p.i}`]], "<=", 1]); }
   cons.push([pool.map(p => [1, `c${p.i}`]), "=", 1]);

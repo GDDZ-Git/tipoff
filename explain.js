@@ -75,7 +75,7 @@ export function rundown(p, slate, ranks, lineup, cap) {
   out.push(`Projected <b>${fmt1(proj)}</b> points for <b>${money(sal)}</b>, which is ${fmt1(proj / sal * 1000)} points per $1,000` +
     (vr && !isCap ? `, the <b>#${vr}</b> value of ${ranks.n} playable players tonight.` : "."));
   if (isCap) out.push(`As captain he scores 1.5× (and costs 1.5×). Putting the captaincy on him adds more projected points than on anyone else this lineup could afford.`);
-  if (!p.info) { out.push(p.note || "No NBA history found, so this uses Draftstars' own average."); return out; }
+  if (!p.info) { out.push(p.note || "No history found for him, so this uses Draftstars' own average."); return out; }
   const s = p.info.snap, e = p.info.explain;
   const a5 = avg(s.last5);
   const seasonTxt = isFinite(s.seasonAvg) ? `averaging ${fmt1(s.seasonAvg)} this season over ${s.seasonN} games` : "no games yet this season";

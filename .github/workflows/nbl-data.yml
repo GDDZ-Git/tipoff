@@ -1,0 +1,43 @@
+# Downloads the latest NBL box scores (nblR data, updated daily in season) and saves data/nbl.json,
+# which the Tip-Off dashboard reads. Runs on GitHub's servers; nothing runs on your computer.
+name: Update NBL stats
+
+on:
+  schedule:
+    - cron: "37 2,14 * * *"   # about 1:37pm and 1:37am Sydney time (summer)
+  workflow_dispatch:           # run it by hand: Actions tab > Update NBL stats > Run workflow
+  push:
+    paths:
+      - scripts/build-nbl-data.mjs
+      - .github/workflows/nbl-data.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nbl-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build data/nbl.json from nblR
+        run: node scripts/build-nbl-data.mjs
+      - name: Save it to the repository
+        run: |
+          git config user.name "tipoff-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/nbl.json
+          if git diff --cached --quiet; then
+            echo "No new games."
+          else
+            git commit -m "Update NBL stats"
+            git pull --rebase
+            git push
+          fi

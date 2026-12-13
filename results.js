@@ -5,10 +5,10 @@ const money = (v) => { const a = Math.abs(Math.round(v * 100) / 100);
   return (v < 0 ? "−$" : "$") + a.toLocaleString("en-AU", { minimumFractionDigits: Number.isInteger(a) ? 0 : 2, maximumFractionDigits: 2 }); };
 const pct = (v) => (v < 0 ? "−" : "") + Math.abs(Math.round(v * 100)) + "%";
 const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
-export const KIND = { classic: "NBA full night", single: "NBA single game", cricket: "BBL cricket" };
+export const KIND = { classic: "NBA full night", single: "NBA single game", cricket: "BBL cricket", nbl: "NBL", nblsingle: "NBL single game" };
 export const FORMAT = { gpp: "Tournament", double: "Double / Triple Up", small: "6-player", h2h: "1v1" };
 // How alike two lineups in the same contest tend to be (shared players move together): single games share the most.
-const OVERLAP = { single: 0.55, cricket: 0.45, classic: 0.3 };
+const OVERLAP = { single: 0.55, nblsingle: 0.55, cricket: 0.45, nbl: 0.4, classic: 0.3 };
 
 export function loadResults() { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { return []; } }
 export function saveResults(list) { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* storage unavailable */ } }
@@ -16,7 +16,9 @@ export function saveResults(list) { try { localStorage.setItem(KEY, JSON.stringi
 // Chance a lineup beats a cash line. Corrects for lineups projecting a little high on average and for real scores
 // spreading a little wider than predicted. NBA values re-measured in Dec 2026 on the 2025-26 season and this season
 // (1,423 single games, 181 full nights); cricket keeps a wider margin.
-const CAL = { nba: { single: { bias: 0, scale: 1.06 }, classic: { bias: 0.022, scale: 1.08 } }, cricket: { bias: 0.03, scale: 1.2 } };
+// NBL measured on 2025-26 (178 single games, 58 slates) with a little extra margin for its smaller sample.
+const CAL = { nba: { single: { bias: 0, scale: 1.06 }, classic: { bias: 0.022, scale: 1.08 } }, cricket: { bias: 0.03, scale: 1.2 },
+              nbl: { nblsingle: { bias: 0.01, scale: 1.08 }, nbl: { bias: 0.015, scale: 1.12 } } };
 const Phi = (z) => 0.5 * (1 + erf(z / Math.SQRT2));
 function erf(x) { const t = 1 / (1 + 0.3275911 * Math.abs(x)); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; }
 export function lineupOutlook(L, sport, type) {
@@ -136,7 +138,7 @@ export function renderResults(list, filter, scoreOf) {
   return `
   <div class="chead"><div><span class="kicker plain">Your results</span><h1>How the lineups are doing</h1>
     <p>Mark a lineup as entered from its card. Scores fill in once the stats are in; add what you won and the cash line.</p></div>
-    <div class="tools">${chip("all", "All")}${chip("nba", "NBA")}${chip("cricket", "Cricket")}</div></div>
+    <div class="tools">${chip("all", "All")}${chip("nba", "NBA")}${chip("nbl", "NBL")}${chip("cricket", "Cricket")}</div></div>
   <div class="tiles">
     ${tile(s.n ? Math.round(s.cashRate * 100) + "%" : "–", `cashed or won (${s.n} settled)`, "lead")}
     ${tile(s.n ? money(s.profit) : "–", "profit", s.profit > 0 ? "pos" : s.profit < 0 ? "neg" : "")}
@@ -209,7 +211,7 @@ export function fromDraftstarsHistory(text) {
     const won = (Number(g("cash")) || 0) + (Number(g("ticket")) || 0);
     if (/rapid/i.test(g("type"))) { skipped.rapid++; continue; }
     if (fee === 0 && won === 0) { skipped.free++; continue; }
-    const sport = sportRaw === "NBA" ? "nba" : /CRICKET|BBL|T20/.test(sportRaw) ? "cricket" : null;
+    const sport = sportRaw === "NBA" ? "nba" : sportRaw === "NBL" ? "nbl" : /CRICKET|BBL|T20/.test(sportRaw) ? "cricket" : null;
     if (!sport) { skipped.other++; continue; }
     const m = g("date").match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);    // d/m/yyyy h:mm, Sydney time
     const iso = m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : "";
@@ -217,7 +219,8 @@ export function fromDraftstarsHistory(text) {
     const sub = g("sub"), lname = name.toLowerCase();
     const format = /h2h/i.test(sub) || /\bh2h\b/.test(lname) ? "h2h" : /double up|triple up|50.?50/.test(lname) ? "double"
       : /\b6-(player|man)\b/.test(lname) ? "small" : "gpp";
-    const type = sport === "cricket" ? "cricket" : /\s(v|vs)\s/i.test(name) ? "single" : "classic";
+    const one = /\s(v|vs)\s/i.test(name);
+    const type = sport === "cricket" ? "cricket" : sport === "nbl" ? (one ? "nblsingle" : "nbl") : one ? "single" : "classic";
     out.push({ id: "ds-" + g("entry"), source: "draftstars", created, gameDate: iso, sport, type, format, contest: name,
       fee, entries: 1, proj: null, sd: null, chanceAtEntry: null, cashLineAtEntry: null, actual: null,
       dsScore: g("pts") === "" ? null : Number(g("pts")), cashLine: null, won, position: g("pos") ? Number(g("pos")) : null,
